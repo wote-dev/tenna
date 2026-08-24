@@ -9,8 +9,9 @@ import Observation
 /// up later — and icons routinely arrive after the message that referenced them, because
 /// the bytes are requested only once the notification is already on screen.
 ///
-/// Everything the window draws therefore goes through this in-memory mirror: decoded once,
-/// published on the main actor, and observed like any other state.
+/// Everything the window draws therefore goes through this in-memory mirror — app icons,
+/// contact photos and media artwork: decoded once, published on the main actor, and observed
+/// like any other state.
 @MainActor
 @Observable
 final class IconCatalog {

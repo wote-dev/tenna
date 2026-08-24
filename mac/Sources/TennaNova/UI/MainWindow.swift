@@ -8,6 +8,8 @@ enum SidebarItem: Hashable {
     /// Calls get a pane of their own rather than a row in the inbox. A call has no
     /// transcript and cannot be replied to; see `MirroredCall`.
     case calls
+    /// The phone's highest-priority Android media session and its transport controls.
+    case media
     /// Files get a pane of their own for the same reason calls do: a transfer has no
     /// transcript and belongs to no conversation.
     case files
@@ -93,6 +95,8 @@ struct MainWindow: View {
             CallsView()
         case .files:
             TransfersView()
+        case .media:
+            MediaView()
         case .thread(let key):
             // A fresh view per conversation, not one reused across them: a half-typed
             // draft, the focus ring and the scroll anchor all belong to the thread they

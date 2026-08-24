@@ -19,6 +19,12 @@ struct MenuBarView: View {
                     .contentSurface(.card, cornerRadius: 20)
             }
 
+            if let media = state.media.current {
+                nowPlaying(media)
+                    .padding(14)
+                    .contentSurface(.card, cornerRadius: 20)
+            }
+
             Group {
                 if state.status.isConnected {
                     connectedBody
@@ -103,6 +109,36 @@ struct MenuBarView: View {
             // Repeated here for the same reason it is repeated everywhere else: this is a
             // surface someone can answer a call from without ever seeing the window.
             Caption("Audio stays on your phone.")
+        }
+    }
+
+    /// Compact enough to live beside connection status, but still the three controls
+    /// someone opens a menu-bar remote for. Calls remain above it because they are urgent.
+    private func nowPlaying(_ media: MirroredMedia) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                MediaArtwork(artwork: state.icons[media.artworkHash],
+                             appIcon: state.icons[media.appIconHash],
+                             size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(media.displayTitle)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                    Text(media.displaySubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(media.appLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            MediaTransportControls(media: media)
+            if let failure = media.failure {
+                StatusRow(failure, symbol: "exclamationmark.triangle.fill", tint: .red)
+            }
         }
     }
 

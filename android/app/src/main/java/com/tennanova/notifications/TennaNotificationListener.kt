@@ -54,6 +54,7 @@ import com.tennanova.net.SubnetScanner
 import com.tennanova.mirror.MirrorInputValidator
 import com.tennanova.mirror.MirrorProjectionService
 import com.tennanova.mirror.MirrorSessionCoordinator
+import com.tennanova.media.MediaSessionBridge
 import org.json.JSONObject
 import com.tennanova.files.FileTransfers
 import com.tennanova.files.FileTransport
@@ -79,6 +80,7 @@ class TennaNotificationListener : NotificationListenerService() {
     private var peerSupportsImages = false
     private var peerSupportsFiles = false
     private var peerSupportsMirror = false
+    private var peerSupportsMedia = false
 
     /**
      * The one header still waiting for its binary frame.
@@ -97,6 +99,7 @@ class TennaNotificationListener : NotificationListenerService() {
 
     private var files: FileTransfers? = null
     private var notifier: TransferNotifier? = null
+    private var media: MediaSessionBridge? = null
     private var networkCallbackRegistered = false
     private var allNetworksCallbackRegistered = false
     /** Live all-network NSD results. Unlike persisted hosts these retain their exact route. */
@@ -130,10 +133,10 @@ class TennaNotificationListener : NotificationListenerService() {
     }
 
     /**
-     * Content-addressed PNGs the Mac can ask for by hash — app icons and contact photos
-     * share one store, since `icon.request` is just a hash-to-bytes channel. Bounded so a
-     * long-lived service doesn't accumulate every avatar it has ever seen; an evicted
-     * entry costs the Mac a thumbnail, nothing more.
+     * Content-addressed PNGs the Mac can ask for by hash — app icons, contact photos and
+     * media artwork share one store, since `icon.request` is just a hash-to-bytes channel.
+     * Bounded so a long-lived service doesn't accumulate every picture it has ever seen;
+     * an evicted entry costs the Mac a thumbnail, nothing more.
      */
     private val assetBytes = object : LinkedHashMap<String, ByteArray>(0, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, ByteArray>) = size > MAX_ASSETS
@@ -189,6 +192,18 @@ class TennaNotificationListener : NotificationListenerService() {
             onArrived = { item, uri -> notifier?.arrived(item, uri) },
             onSummary = RuntimeStatusStore::transfer
         ).also { it.sweepStaleStaging() }
+        media = MediaSessionBridge(
+            context = this,
+            listenerComponent = android.content.ComponentName(
+                this, TennaNotificationListener::class.java
+            ),
+            cachePng = ::cacheAsset,
+            appIconHash = ::cacheIcon
+        ) { snapshot ->
+            if (authenticated && peerSupportsMedia) {
+                socket?.send(snapshot?.let(Messages::mediaState) ?: Messages.mediaCleared())
+            }
+        }
 
         RuntimeStatusStore.attach(this)
         MirrorSessionCoordinator.attachSender { socket?.send(it) == true }
@@ -216,6 +231,7 @@ class TennaNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         Log.i(TAG, "listener connected to the system")
         RuntimeStatusStore.updateConnectionService(true)
+        media?.start()
         if (settings.isPaired) relay.start()
         startSocket()
         if (settings.isPaired) discovery.start()
@@ -225,6 +241,7 @@ class TennaNotificationListener : NotificationListenerService() {
         Log.w(TAG, "listener disconnected — requesting rebind")
         RuntimeStatusStore.updateConnectionService(false)
         setAuthenticated(false)
+        media?.stop()
         socket?.stop()
         socket = null
         relay.stop()
@@ -235,6 +252,7 @@ class TennaNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         RuntimeStatusStore.updateConnectionService(false)
         sms.stop()
+        media?.stop()
         socket?.stop()
         relay.stop()
         discovery.stop()
@@ -468,6 +486,11 @@ class TennaNotificationListener : NotificationListenerService() {
                     }
                 } == true
                 peerSupportsMirror = hasMirrorVideo && hasMirrorControl
+                peerSupportsMedia = capabilities?.let { array ->
+                    (0 until array.length()).any {
+                        array.optString(it) == Proto.MEDIA_CONTROL_CAPABILITY
+                    }
+                } == true
                 RuntimeStatusStore.updatePeerCapabilities(
                     peerSupportsImages,
                     peerSupportsFiles,
@@ -617,6 +640,25 @@ class TennaNotificationListener : NotificationListenerService() {
                     )
                     publishCallStatus()
                 }
+            }
+
+            "media.command" -> {
+                val clientId = msg.optString("clientId")
+                val sessionId = msg.optString("sessionId")
+                val action = msg.optString("action")
+                val position = if (msg.has("positionMs")) msg.optLong("positionMs") else null
+                media?.perform(sessionId, action, position) { outcome ->
+                    socket?.send(
+                        Messages.mediaCommandResult(
+                            clientId, sessionId, action, outcome.ok, outcome.error
+                        )
+                    )
+                } ?: socket?.send(
+                    Messages.mediaCommandResult(
+                        clientId, sessionId, action, false,
+                        "Media controls are not available on this phone."
+                    )
+                )
             }
 
             "notif.action" -> {
@@ -1263,6 +1305,7 @@ class TennaNotificationListener : NotificationListenerService() {
             peerSupportsImages = false
             peerSupportsFiles = false
             peerSupportsMirror = false
+            peerSupportsMedia = false
             pendingBinary = null
             imageJob.incrementAndGet()
             RuntimeStatusStore.updatePeerCapabilities(false, false, false)
@@ -1274,6 +1317,7 @@ class TennaNotificationListener : NotificationListenerService() {
             // continues them.
             files?.sessionLost()
         }
+        media?.setPeerReady(value && peerSupportsMedia)
     }
 
     /**

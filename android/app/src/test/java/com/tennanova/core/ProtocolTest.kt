@@ -4,6 +4,9 @@ import com.tennanova.calls.CallAction
 import com.tennanova.calls.CallDirection
 import com.tennanova.calls.CallSnapshot
 import com.tennanova.calls.CallState
+import com.tennanova.media.MediaAction
+import com.tennanova.media.MediaPlayback
+import com.tennanova.media.MediaSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -175,6 +178,45 @@ class ProtocolTest {
         // The Mac offers a composer for a withdrawn conversation only when it sees this.
         assertTrue(Proto.OFFLINE_REPLY_CAPABILITY in advertised)
         assertTrue(Proto.IMAGE_CLIPBOARD_CAPABILITY in advertised)
+        assertTrue(Proto.MEDIA_CONTROL_CAPABILITY in advertised)
+    }
+
+    @Test fun `media state carries metadata timing artwork and controls`() {
+        val snapshot = MediaSnapshot(
+            sessionId = "session-1",
+            pkg = "com.spotify.music",
+            appLabel = "Spotify",
+            appIconHash = "a".repeat(64),
+            artworkHash = "b".repeat(64),
+            title = "Northern Lights",
+            artist = "The Satellites",
+            album = "Night Drive",
+            playback = MediaPlayback.PLAYING,
+            positionMs = 30_000,
+            durationMs = 180_000,
+            speed = 1.0,
+            actions = MediaAction.entries
+        )
+        val json = Messages.mediaState(snapshot)
+
+        assertEquals("media.state", json.getString("type"))
+        assertEquals("session-1", json.getString("sessionId"))
+        assertEquals("Northern Lights", json.getString("title"))
+        assertEquals(30_000, json.getLong("positionMs"))
+        assertEquals("play", json.getJSONArray("actions").getString(0))
+        assertEquals("seek", json.getJSONArray("actions").getString(4))
+    }
+
+    @Test fun `media command result omits an error after successful dispatch`() {
+        val ok = Messages.mediaCommandResult("c1", "s1", "pause", true, null)
+        assertTrue(ok.getBoolean("ok"))
+        assertFalse(ok.has("error"))
+
+        val failed = Messages.mediaCommandResult(
+            "c2", "s1", "seek", false, "That media session is no longer active."
+        )
+        assertFalse(failed.getBoolean("ok"))
+        assertEquals("That media session is no longer active.", failed.getString("error"))
     }
 
     @Test fun `a call carries everything the Mac draws a card from`() {

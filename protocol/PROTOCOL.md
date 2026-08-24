@@ -9,8 +9,8 @@ Both implementations must be changed together when this file changes.
 - One primary **TLS 1.2+ WebSocket** connection carries control traffic. A mirror session adds
   one auxiliary pinned-TLS WebSocket for H.264 video; it never replaces the primary connection.
 - **Text frames** = UTF-8 JSON control messages (below).
-- **Binary frames** = app icon or clipboard-image bytes, always preceded by the matching
-  `icon.data` or `clip.image` text header.
+- **Binary frames** = content-addressed PNG assets or clipboard-image bytes, preceded by
+  the matching `icon.data` or `clip.image` text header.
 - Mirror video binary frames exist only on the auxiliary socket and are self-describing with the
   `TNMV` header below, so they cannot block notifications, calls, clipboard or files.
 - WebSocket ping/pong provides keepalive. The Android client pings every 20s and reconnects
@@ -108,13 +108,13 @@ rather than guessing.
 {"v":1,"type":"hello","token":"<pairing token, first time only>",
  "deviceToken":"<long-lived token, subsequent connections>",
  "device":{"id":"stable-uuid","name":"Pixel 9","model":"Pixel 9","androidSdk":35,"battery":82},
- "capabilities":["clip.image.v1","mirror.video.v1","mirror.control.v1"],"transport":"lan"}
+ "capabilities":["clip.image.v1","mirror.video.v1","mirror.control.v1","media.control.v1"],"transport":"lan"}
 
 // Mac -> Android
 {"v":1,"type":"hello.ack","ok":true,"deviceToken":"<issued on first pair>",
  "macName":"Daniel's MacBook","hosts":["192.168.1.42","192.168.43.37"],"port":18777,
  "usbPort":18777,"relayHost":"tennanova-relay.fly.dev","relayRoom":"<base64url sha256 of the Mac's relay secret>",
- "capabilities":["clip.image.v1","mirror.video.v1","mirror.control.v1"]}
+ "capabilities":["clip.image.v1","mirror.video.v1","mirror.control.v1","media.control.v1"]}
 
 // Mac -> Android, the address list changed mid-session (it joined a hotspot, say),
 // or the USB tunnel came up or went away.
@@ -364,12 +364,57 @@ immediately followed by an unrelated `active`, which read literally is a missed 
 call from nowhere. The Mac folds a new call into the one that ended moments earlier when
 the caller matches, so this stays one call — and one that was answered, not missed.
 
-## App icons
+## Media controls — capability `media.control.v1`
 
-Icons are content-addressed by hash so each one crosses the wire once, ever.
+The notification-listener grant already lets Android enumerate and control active
+`MediaSession`s; there is no additional permission or phone-side toggle. Both peers must
+advertise the capability. Android then publishes exactly one session: the first playing or
+buffering session in the system's priority order, otherwise the first active session.
 
 ```jsonc
-// Mac -> Android, "I don't have this icon cached"
+// Android -> Mac, complete replacement state on session, metadata or playback changes
+{"v":1,"type":"media.state",
+ "sessionId":"opaque-per-selected-session",
+ "pkg":"com.spotify.music","appLabel":"Spotify",
+ "appIconHash":"ab12cd…","artworkHash":"ef34ab…",
+ "title":"Northern Lights","artist":"The Satellites","album":"Night Drive",
+ "state":"playing|paused|buffering|stopped",
+ "positionMs":30000,"durationMs":180000,"speed":1.0,
+ "actions":["play","pause","previous","next","seek"]}
+
+// Android -> Mac, no active session remains
+{"v":1,"type":"media.cleared"}
+
+// Mac -> Android. positionMs is present only for seek.
+{"v":1,"type":"media.command","clientId":"9F3B…","sessionId":"…",
+ "action":"play|pause|previous|next|seek","positionMs":42000}
+
+// Android -> Mac. ok means the framework command was dispatched; the next media.state
+// remains authoritative about what the player actually did.
+{"v":1,"type":"media.command.result","clientId":"9F3B…","sessionId":"…",
+ "action":"seek","ok":false,"error":"That media session is no longer active."}
+```
+
+`sessionId` changes whenever the selected Android session token changes. Android rejects a
+command carrying an older id rather than applying a late click to a replacement player. It
+also rejects actions absent from the session's own `PlaybackState` bitmask and seeks outside
+the reported duration.
+
+`positionMs` is an anchor. The Mac advances it from receive time using `speed` only while
+the wire state is `playing`, clamps it to `durationMs`, and sends one seek when slider editing
+ends. No per-second messages are needed. Audio, volume, macOS media keys and macOS Control
+Center are not part of this capability; playback remains on the phone.
+
+Album artwork is reduced to at most 512×512 and crosses the same content-addressed PNG
+channel as app icons and avatars. No artwork URI is fetched over the network.
+
+## Image assets
+
+App icons, avatars and media artwork are content-addressed by hash so each picture crosses
+the wire once, ever.
+
+```jsonc
+// Mac -> Android, "I don't have this PNG cached"
 {"v":1,"type":"icon.request","hash":"ab12cd…"}
 
 // Android -> Mac, immediately followed by ONE binary frame with the PNG bytes

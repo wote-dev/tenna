@@ -42,6 +42,7 @@ struct ProtocolTests {
         #expect(decoded.capabilities.contains(Proto.fileTransferCapability))
         #expect(decoded.capabilities.contains(Proto.mirrorVideoCapability))
         #expect(decoded.capabilities.contains(Proto.mirrorControlCapability))
+        #expect(decoded.capabilities.contains(Proto.mediaControlCapability))
     }
 
     @Test func legacyHelloWithoutCapabilitiesStillDecodes() throws {
@@ -81,6 +82,38 @@ struct ProtocolTests {
             ADBDevice(serial: "PHONE1", state: "device"),
             ADBDevice(serial: "PHONE2", state: "unauthorized")
         ])
+    }
+
+    // MARK: - Media
+
+    @Test func mediaStateRoundTripsEverythingThePlayerDraws() throws {
+        let original = makeMedia()
+        let decoded = try Wire.decode(MediaStateMessage.self, from: Wire.encode(original))
+        #expect(decoded.type == "media.state")
+        #expect(decoded.sessionId == "session-1")
+        #expect(decoded.title == "Northern Lights")
+        #expect(decoded.positionMs == 30_000)
+        #expect(decoded.actions == ["play", "pause", "previous", "next", "seek"])
+        #expect(decoded.hasValidMetadata)
+    }
+
+    @Test func mediaStateRejectsUnknownActionsAndInvalidTiming() {
+        #expect(!makeMedia(actions: ["teleport"]).hasValidMetadata)
+        #expect(!makeMedia(positionMs: -1).hasValidMetadata)
+        #expect(!makeMedia(durationMs: 0).hasValidMetadata)
+        #expect(!makeMedia(artworkHash: String(repeating: "A", count: 64)).hasValidMetadata)
+    }
+
+    @Test func mediaCommandEncodesSeekOnlyWhenItHasAPosition() throws {
+        let play = MediaCommand(clientId: "c1", sessionId: "s1", action: .play)
+        let playJson = try #require(String(data: Wire.encode(play), encoding: .utf8))
+        #expect(!playJson.contains("positionMs"))
+
+        let seek = MediaCommand(clientId: "c2", sessionId: "s1",
+                                action: .seek, positionMs: 42_000)
+        let decoded = try Wire.decode(MediaCommand.self, from: Wire.encode(seek))
+        #expect(decoded.action == "seek")
+        #expect(decoded.positionMs == 42_000)
     }
 
     // MARK: - Files

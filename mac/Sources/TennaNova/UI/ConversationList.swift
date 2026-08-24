@@ -84,6 +84,9 @@ struct ConversationList: View {
                 callsRow
                     .tag(SidebarItem.calls)
                     .listRowBackground(selection == .calls ? Tenna.selectionFill : .clear)
+                mediaRow
+                    .tag(SidebarItem.media)
+                    .listRowBackground(selection == .media ? Tenna.selectionFill : .clear)
                 filesRow
                     .tag(SidebarItem.files)
                     .listRowBackground(selection == .files ? Tenna.selectionFill : .clear)
@@ -276,6 +279,31 @@ struct ConversationList: View {
         }
         if !state.supportsCalls { return "Off on your phone" }
         return "Ready when your phone rings"
+    }
+
+    private var mediaRow: some View {
+        let playing = state.media.current?.isPlaying == true
+        return HStack(spacing: 10) {
+            SurfaceIcon(symbol: playing ? "waveform" : "music.note",
+                        tint: playing ? Tenna.accent : .secondary,
+                        size: 34)
+                .symbolEffect(.pulse, isActive: playing)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Media")
+                Text(mediaSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var mediaSubtitle: String {
+        if let media = state.media.current { return media.displayTitle }
+        if !state.status.isConnected { return "Waiting for your phone" }
+        if !state.supportsMedia { return "Not supported by this phone" }
+        return "Nothing playing"
     }
 
     private var deviceRow: some View {

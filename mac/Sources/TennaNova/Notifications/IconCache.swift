@@ -1,8 +1,8 @@
 import Foundation
 import AppKit
 
-/// Content-addressed store of the PNGs the phone sends — app icons and contact photos
-/// alike. Each one crosses the wire once, ever.
+/// Content-addressed store of the PNGs the phone sends — app icons, contact photos and
+/// media artwork alike. Each one crosses the wire once, ever.
 ///
 /// `Sendable` by inspection rather than by construction: every stored property is a
 /// `let`, and the only shared mutable thing it touches is the filesystem, which it writes
@@ -38,8 +38,8 @@ final class IconCache: @unchecked Sendable {
     }
 
     /// Bounds the directory, which was unbounded — every distinct app icon the phone has
-    /// ever sent stayed forever. Contact photos make that materially worse: there is one
-    /// per sender, at twice the pixels.
+    /// ever sent stayed forever. Contact photos and album artwork make that materially
+    /// worse: there can be one per sender and one per track, at larger dimensions.
     func prune(keeping limit: Int = 512) {
         let keys: [URLResourceKey] = [.contentAccessDateKey, .isRegularFileKey]
         guard let files = try? FileManager.default.contentsOfDirectory(

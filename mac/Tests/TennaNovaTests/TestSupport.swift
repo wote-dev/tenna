@@ -207,6 +207,28 @@ func makeCall(
     )
 }
 
+func makeMedia(
+    sessionId: String = "session-1",
+    pkg: String = "com.spotify.music",
+    appLabel: String = "Spotify",
+    appIconHash: String? = String(repeating: "a", count: 64),
+    artworkHash: String? = String(repeating: "b", count: 64),
+    title: String? = "Northern Lights",
+    artist: String? = "The Satellites",
+    album: String? = "Night Drive",
+    state: String = "playing",
+    positionMs: Int64? = 30_000,
+    durationMs: Int64? = 180_000,
+    speed: Double? = 1,
+    actions: [String] = ["play", "pause", "previous", "next", "seek"]
+) -> MediaStateMessage {
+    MediaStateMessage(sessionId: sessionId, pkg: pkg, appLabel: appLabel,
+                      appIconHash: appIconHash, artworkHash: artworkHash,
+                      title: title, artist: artist, album: album, state: state,
+                      positionMs: positionMs, durationMs: durationMs,
+                      speed: speed, actions: actions)
+}
+
 func makeTransfer(
     id: String = "a1b2c3d4",
     direction: TransferDirection = .toPhone,

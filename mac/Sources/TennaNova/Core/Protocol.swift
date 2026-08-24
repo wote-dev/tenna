@@ -37,6 +37,9 @@ enum Proto {
     static let fileTransferCapability = "file.v1"
     static let mirrorVideoCapability = "mirror.video.v1"
     static let mirrorControlCapability = "mirror.control.v1"
+    /// The phone publishes its highest-priority media session and accepts bounded
+    /// transport commands for that exact session. Audio never leaves the phone.
+    static let mediaControlCapability = "media.control.v1"
 
     static let maxImageBytes = 25 * 1024 * 1024
 
@@ -135,7 +138,8 @@ struct HelloAck: Codable {
     var capabilities: [String] = [Proto.imageClipboardCapability,
                                   Proto.fileTransferCapability,
                                   Proto.mirrorVideoCapability,
-                                  Proto.mirrorControlCapability]
+                                  Proto.mirrorControlCapability,
+                                  Proto.mediaControlCapability]
 }
 
 /// Sent mid-session when the Mac gains or loses an address — joining a phone hotspot
@@ -571,6 +575,90 @@ struct CallActionResult: Codable {
     var type = "call.action.result"
     var clientId: String?
     var id: String
+    var action: String
+    var ok: Bool
+    var error: String?
+}
+
+// MARK: - Media
+
+enum MediaActionKind: String, Codable, CaseIterable {
+    case play
+    case pause
+    case previous
+    case next
+    case seek
+}
+
+enum MediaPlaybackKind: String, Codable, CaseIterable {
+    case playing
+    case paused
+    case buffering
+    case stopped
+}
+
+/// The phone's complete account of the one media session this Mac should control.
+/// `positionMs` is anchored when this arrives; the Mac advances it locally while playing.
+struct MediaStateMessage: Codable {
+    var v = Proto.version
+    var type = "media.state"
+    var sessionId: String
+    var pkg: String
+    var appLabel: String
+    var appIconHash: String?
+    var artworkHash: String?
+    var title: String?
+    var artist: String?
+    var album: String?
+    var state: String
+    var positionMs: Int64?
+    var durationMs: Int64?
+    var speed: Double?
+    var actions: [String]
+
+    var hasValidMetadata: Bool {
+        let validHashes = [appIconHash, artworkHash].compactMap { $0 }
+            .allSatisfy(Proto.isLowercaseSHA256)
+        let validStrings = !sessionId.isEmpty && sessionId.count <= 128 &&
+            !pkg.isEmpty && pkg.count <= 255 && !appLabel.isEmpty && appLabel.count <= 200 &&
+            [title, artist, album].compactMap { $0 }.allSatisfy { $0.count <= 500 }
+        let validTiming = (positionMs.map { $0 >= 0 } ?? true) &&
+            (durationMs.map { $0 > 0 } ?? true) &&
+            (speed.map { $0.isFinite && abs($0) <= 16 } ?? true)
+        let knownActions = Set(MediaActionKind.allCases.map(\.rawValue))
+        return validStrings && validHashes && validTiming &&
+            MediaPlaybackKind(rawValue: state) != nil && actions.count <= knownActions.count &&
+            Set(actions).count == actions.count && actions.allSatisfy(knownActions.contains)
+    }
+}
+
+struct MediaCleared: Codable {
+    var v = Proto.version
+    var type = "media.cleared"
+}
+
+struct MediaCommand: Codable {
+    var v = Proto.version
+    var type = "media.command"
+    var clientId: String
+    var sessionId: String
+    var action: String
+    var positionMs: Int64?
+
+    init(clientId: String, sessionId: String, action: MediaActionKind,
+         positionMs: Int64? = nil) {
+        self.clientId = clientId
+        self.sessionId = sessionId
+        self.action = action.rawValue
+        self.positionMs = positionMs
+    }
+}
+
+struct MediaCommandResult: Codable {
+    var v = Proto.version
+    var type = "media.command.result"
+    var clientId: String
+    var sessionId: String
     var action: String
     var ok: Bool
     var error: String?

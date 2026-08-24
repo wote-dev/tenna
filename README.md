@@ -4,7 +4,7 @@
 
 # Tennanova
 
-**Your Android phone's notifications, messages, calls, clipboard and screen, on your Mac.**
+**Your Android phone's notifications, messages, calls, media, clipboard and screen, on your Mac.**
 Local-only. No account, no cloud service, no telemetry.
 
 [![CI](https://github.com/wote-dev/tenna/actions/workflows/ci.yml/badge.svg)](https://github.com/wote-dev/tenna/actions/workflows/ci.yml)
@@ -22,6 +22,7 @@ macOS (SwiftUI, menu bar + window)  ◀── TLS/WSS ──▶  Android (Compos
   NWListener hosts the socket                          NotificationListenerService
   Bonjour _tennanova._tcp                              SMS provider + SmsManager
   UNUserNotificationCenter                             CallStyle notification intents
+  SwiftUI Now Playing controls                        MediaSessionManager
   NSPasteboard                                         ClipboardManager
   ~/Downloads                                          MediaStore Downloads
   bundled adb reverse                                  hosts nothing; always the client
@@ -39,6 +40,8 @@ macOS (SwiftUI, menu bar + window)  ◀── TLS/WSS ──▶  Android (Compos
 - **Real SMS conversations** with full thread history, and sending to any number.
 - **Calls ring on the Mac.** Answer, decline and hang up from there. Cellular calls and app
   calls like WhatsApp and Signal go through one code path.
+- **Control phone media from the Mac.** Artwork, track details, progress, play/pause,
+  previous/next and seeking appear in the app window and menu bar; audio stays on the phone.
 - **Clipboard sync both ways:** text and one image at a time, including image files copied in
   Finder.
 - **Send files both ways.** Drop them on the Mac window or its Dock icon; share anything to
@@ -46,8 +49,8 @@ macOS (SwiftUI, menu bar + window)  ◀── TLS/WSS ──▶  Android (Compos
   connection drops.
 - **Mirror and control the Android screen** in a dedicated Mac window over local Wi-Fi or USB.
   Click, drag and scroll, or use Back, Home and Recents. Android approves every session.
-- A Mac window that keeps **Messages** and **Notifications** in separate lists, plus a Calls
-  pane.
+- A Mac window that keeps **Messages** and **Notifications** in separate lists, plus Calls,
+  Media and Files panes.
 
 ### What it deliberately doesn't do
 
@@ -431,7 +434,7 @@ the relay, which carries ciphertext.
 
 | Permission | What it enables | Optional? |
 |---|---|---|
-| Notification access | Everything: notifications, replies, and calls | Required |
+| Notification access | Everything: notifications, replies, calls, and media controls | Required |
 | Accessibility | Phone → Mac clipboard capture; gesture control during an approved mirror session | Optional; mirroring remains view-only without it |
 | `READ_SMS` / `SEND_SMS` | SMS threads and sending | Optional; asked for only when you turn SMS on |
 | `READ_CONTACTS` | Resolving numbers to names on the phone | Optional, with SMS |
@@ -450,7 +453,7 @@ default-dialer role.
 | TLS identity (PKCS#12) | `~/Library/Application Support/TennaNova/identity.p12`, imported into an app-owned keychain |
 | Paired device, tokens, relay secret | `UserDefaults` for `com.tennanova.mac` |
 | Conversation history | `~/Library/Application Support/com.tennanova.mac/history.json` |
-| App icons | `~/Library/Caches/com.tennanova.mac/icons/` |
+| Image assets (icons, avatars, artwork) | `~/Library/Caches/com.tennanova.mac/icons/` |
 | Received files | `~/Downloads`, staged in `~/Library/Caches/com.tennanova.mac/transfers/` while in flight |
 
 Unpairing from either device forgets the phone and deletes the conversations that came with it.

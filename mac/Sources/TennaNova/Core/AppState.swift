@@ -91,13 +91,15 @@ final class AppState {
         capabilities.contains(Proto.mirrorControlCapability)
     }
 
+    var supportsMedia: Bool { capabilities.contains(Proto.mediaControlCapability) }
+
     /// Everything the phone has mirrored, grouped into conversations.
     let history = NotificationStore()
 
     /// Calls, which are deliberately not conversations. See `MirroredCall`.
     let calls = CallCenter()
 
-    /// App icons and contact photos, in a form the window can draw and observe.
+    /// App icons, contact photos and media artwork the window can draw and observe.
     let icons: IconCatalog
 
     /// Files going each way, in a form the window can draw and observe.
@@ -105,6 +107,9 @@ final class AppState {
 
     /// The dedicated screen-sharing state and renderer used by the mirror window.
     let mirror = MirrorCenter()
+
+    /// Live phone playback. Never archived: without a connection its controls are stale.
+    let media = MediaCenter()
 
     @ObservationIgnored private var server: Server?
     @ObservationIgnored private var notifications: NotificationPresenter?
@@ -207,6 +212,7 @@ final class AppState {
                     self.status = .waitingForPhone
                     self.pairedDevice = nil
                     self.mirror.disconnected()
+                    self.media.clear()
                 }
             }
             server.onMirrorSessionChanged = { [weak self] session in
@@ -305,6 +311,7 @@ final class AppState {
         // A different phone's conversations must not survive into the next pairing.
         history.clearAll()
         calls.clearAll()
+        media.clear()
         icons.clearAll()
         // Nor its record of what has already been shown. Notification keys are the phone's,
         // not ours, so the next device's could collide with them and arrive pre-silenced.
@@ -348,6 +355,25 @@ final class AppState {
                     self.charging = m.charging ?? false
                     if let value = m.transport { self.mirror.updateRoute(value) }
                 }
+            }
+
+        case "media.state":
+            if let message = try? Wire.decode(MediaStateMessage.self, from: data),
+               message.hasValidMetadata,
+               peerCapabilities.contains(Proto.mediaControlCapability) {
+                requestAssets([message.appIconHash, message.artworkHash])
+                media.apply(message)
+            } else {
+                Log.warn("rejected invalid media.state")
+            }
+
+        case "media.cleared":
+            guard peerCapabilities.contains(Proto.mediaControlCapability) else { return }
+            media.clear()
+
+        case "media.command.result":
+            if let result = try? Wire.decode(MediaCommandResult.self, from: data) {
+                media.apply(result)
             }
 
         case "mirror.state":
@@ -833,6 +859,35 @@ final class AppState {
         send(NotifActionInvoke(key: key, actionId: action.id))
     }
 
+    // MARK: - Media
+
+    /// Dispatches a command against the exact session shown when the button was pressed.
+    /// A new phone session gets a new opaque id, so a late click can never control the
+    /// replacement by accident.
+    @MainActor
+    func performMedia(_ action: MediaActionKind, positionMs: Int64? = nil) {
+        guard supportsMedia, let current = media.current else { return }
+        let allowed: Bool = switch action {
+        case .play:     current.canPlay
+        case .pause:    current.canPause
+        case .previous: current.canPrevious
+        case .next:     current.canNext
+        case .seek:     current.canSeek && positionMs != nil
+        }
+        guard allowed else { return }
+
+        let clientId = UUID().uuidString
+        media.began(clientId: clientId, action: action)
+        let queued = send(MediaCommand(clientId: clientId,
+                                       sessionId: current.sessionId,
+                                       action: action,
+                                       positionMs: positionMs))
+        if !queued {
+            media.failedToSend(clientId: clientId,
+                               message: "Not sent — the phone is not connected.")
+        }
+    }
+
     // MARK: - Calls
 
     /// Answers, declines or hangs up, and says so on the card when the frame could not
@@ -900,10 +955,16 @@ final class AppState {
 
     /// Shared with calls, whose card is drawn from the same two pictures.
     private func requestAssets(iconHash: String?, avatarHash: String?) {
+        requestAssets([iconHash, avatarHash])
+    }
+
+    /// Shared by app icons, contact photos and media artwork. The wire channel is
+    /// content-addressed PNG bytes regardless of what a view calls the picture.
+    private func requestAssets(_ hashes: [String?]) {
         // Already on disk from an earlier session or an earlier message: nothing to ask
         // for, but the window has not decoded it yet.
-        icons.warm([iconHash, avatarHash])
-        for hash in [iconHash, avatarHash].compactMap({ $0 }) where !iconCache.has(hash) {
+        icons.warm(hashes)
+        for hash in hashes.compactMap({ $0 }) where !iconCache.has(hash) {
             guard iconRequests.shouldRequest(hash) else { continue }
             send(IconRequest(hash: hash))
         }

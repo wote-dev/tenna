@@ -3,6 +3,7 @@ package com.tennanova.core
 import com.tennanova.calls.CallAction
 import com.tennanova.calls.CallSnapshot
 import com.tennanova.net.RelayConfig
+import com.tennanova.media.MediaSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
@@ -68,6 +69,9 @@ object Proto {
     /** Pointer gestures and system navigation while a mirror session is active. */
     const val MIRROR_CONTROL_CAPABILITY = "mirror.control.v1"
 
+    /** Phone media metadata and session-scoped transport controls on the Mac. */
+    const val MEDIA_CONTROL_CAPABILITY = "media.control.v1"
+
     const val MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
     /**
@@ -95,7 +99,8 @@ object Proto {
         OFFLINE_REPLY_CAPABILITY,
         FILE_TRANSFER_CAPABILITY,
         MIRROR_VIDEO_CAPABILITY,
-        MIRROR_CONTROL_CAPABILITY
+        MIRROR_CONTROL_CAPABILITY,
+        MEDIA_CONTROL_CAPABILITY
     )
 
     /**
@@ -328,6 +333,38 @@ object Messages {
 
     fun iconData(hash: String, bytes: Int): JSONObject =
         Proto.envelope("icon.data").put("hash", hash).put("bytes", bytes)
+
+    fun mediaState(media: MediaSnapshot): JSONObject = Proto.envelope("media.state").apply {
+        put("sessionId", media.sessionId)
+        put("pkg", media.pkg)
+        put("appLabel", media.appLabel)
+        media.appIconHash?.let { put("appIconHash", it) }
+        media.artworkHash?.let { put("artworkHash", it) }
+        media.title?.let { put("title", it) }
+        media.artist?.let { put("artist", it) }
+        media.album?.let { put("album", it) }
+        put("state", media.playback.wire)
+        media.positionMs?.let { put("positionMs", it) }
+        media.durationMs?.let { put("durationMs", it) }
+        put("speed", media.speed)
+        put("actions", JSONArray(media.actions.map { it.wire }))
+    }
+
+    fun mediaCleared(): JSONObject = Proto.envelope("media.cleared")
+
+    fun mediaCommandResult(
+        clientId: String,
+        sessionId: String,
+        action: String,
+        ok: Boolean,
+        error: String?
+    ): JSONObject = Proto.envelope("media.command.result").apply {
+        put("clientId", clientId)
+        put("sessionId", sessionId)
+        put("action", action)
+        put("ok", ok)
+        error?.let { put("error", it) }
+    }
 
     fun clipUpdate(body: String, seq: Int): JSONObject =
         Proto.envelope("clip.update")
