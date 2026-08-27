@@ -92,7 +92,7 @@ object MirrorSessionCoordinator {
             failLocked("encoder_failed", requestId)
             return
         }
-        if (transport == ConnectionTransport.RELAY || transport == ConnectionTransport.NONE) {
+        if (transport == ConnectionTransport.BLUETOOTH || transport == ConnectionTransport.NONE) {
             failLocked("not_local", requestId)
             return
         }
@@ -200,7 +200,7 @@ object MirrorSessionCoordinator {
 
     private fun canStartLocked(): Boolean =
         snapshot.peerSupported && !snapshot.isActive &&
-            transport != ConnectionTransport.NONE && transport != ConnectionTransport.RELAY
+            transport != ConnectionTransport.NONE && transport != ConnectionTransport.BLUETOOTH
 
     private fun controlAvailableLocked(): Boolean =
         TennaAccessibilityService.isReady

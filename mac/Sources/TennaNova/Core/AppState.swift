@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import ServiceManagement
 
 enum ConnectionStatus: Equatable {
     case starting
@@ -35,7 +36,10 @@ final class AppState {
     private(set) var charging: Bool = false
     private(set) var lastTransferStatus: String?
     private(set) var usbStatus: USBBridgeStatus = .searching
-    private(set) var relayStatus: RelayStatus = .disabled
+    private(set) var bluetoothStatus: BluetoothServerStatus = .starting
+    private(set) var connectionTransport: MirrorRoute?
+    private(set) var launchAtLogin = false
+    private(set) var loginItemRequiresApproval = false
 
     /// Whether a phone is paired at all. Distinct from `pairedDevice`, which is cleared
     /// on every disconnect — this is what lets the menu bar offer Unpair while offline.
@@ -115,7 +119,7 @@ final class AppState {
     @ObservationIgnored private var notifications: NotificationPresenter?
     @ObservationIgnored private var clipboard: PasteboardBridge?
     @ObservationIgnored private let usbBridge = ADBBridge()
-    @ObservationIgnored private var relayBridge: RelayBridge?
+    @ObservationIgnored private var bluetoothPeripheral: BluetoothPeripheral?
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private let pathQueue = DispatchQueue(label: "com.tennanova.path")
     @ObservationIgnored private let store = PairingStore()
@@ -200,6 +204,7 @@ final class AppState {
                 self.pendingBinary = nil
                 self.iconRequests.reset()
                 self.clipboard?.setPeerSupportsImages(false)
+                self.clipboard?.setTransport(nil)
             // Not `dropLiveCalls`'s treatment: a transfer interrupted by a dropped socket
             // is paused, keeps its partial file, and resumes on the next connection.
             self.files.sessionLost()
@@ -209,6 +214,7 @@ final class AppState {
                 self.server?.closeMirror()
                 Task { @MainActor in
                     self.capabilities = []
+                    self.connectionTransport = nil
                     self.status = .waitingForPhone
                     self.pairedDevice = nil
                     self.mirror.disconnected()
@@ -247,23 +253,20 @@ final class AppState {
             }
             usbBridge.start(port: Int(server.port))
 
-            // The relay's room name belongs in the QR, and a relay that comes up later
-            // has to reach phones that are already paired — hence the payload rebuild
-            // and the mid-session address update, exactly as USB does above.
-            let relay = RelayBridge(secret: store.relaySecret)
-            relay.onStatus = { [weak self] status in
-                Task { @MainActor in
-                    guard let self else { return }
-                    let wasOnline = self.relayStatus.isOnline
-                    self.relayStatus = status
-                    if wasOnline != status.isOnline {
-                        self.rebuildPairingPayload()
-                        self.sendHostsUpdate()
-                    }
-                }
+            let bluetooth = BluetoothPeripheral(spkiHash: server.spkiHash) { [weak self] kind in
+                guard let self else { return nil }
+                let encoded = kind == 1 ? self.store.pairingToken
+                    : kind == 2 ? self.store.paired?.token : nil
+                return encoded.flatMap { Data(base64Encoded: $0) }
             }
-            self.relayBridge = relay
-            relay.start(localPort: server.port)
+            bluetooth?.onStatus = { [weak self] status in
+                Task { @MainActor in self?.bluetoothStatus = status }
+            }
+            bluetooth?.onConnection = { [weak server] connection in
+                server?.acceptBluetooth(connection)
+            }
+            self.bluetoothPeripheral = bluetooth
+            bluetooth?.start()
             // Same queue every ingest hops through, so the restore cannot land on top of
             // a message that arrived first. Off the launch path because it reads a file.
             DispatchQueue.main.async {
@@ -279,10 +282,38 @@ final class AppState {
             status = .waitingForPhone
             presenter.requestAuthorization()
             clip.start()
+            Task { @MainActor in self.enableLaunchAtLoginForThisInstallation() }
         } catch {
             Log.error("failed to start: \(error.localizedDescription)")
             status = .failed(error.localizedDescription)
         }
+    }
+
+    @MainActor
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            Log.warn("could not update launch at login: \(error.localizedDescription)")
+        }
+        refreshLaunchAtLogin()
+    }
+
+    @MainActor
+    private func enableLaunchAtLoginForThisInstallation() {
+        if SMAppService.mainApp.status == .notRegistered {
+            do { try SMAppService.mainApp.register() }
+            catch { Log.warn("could not enable launch at login: \(error.localizedDescription)") }
+        }
+        refreshLaunchAtLogin()
+    }
+
+    @MainActor
+    private func refreshLaunchAtLogin() {
+        let status = SMAppService.mainApp.status
+        launchAtLogin = status == .enabled || status == .requiresApproval
+        loginItemRequiresApproval = status == .requiresApproval
     }
 
     func stop() {
@@ -291,7 +322,7 @@ final class AppState {
         MainActor.assumeIsolated { history.flush() }
         pathMonitor.cancel()
         usbBridge.stop()
-        relayBridge?.stop()
+        bluetoothPeripheral?.stop()
         clipboard?.stop()
         server?.stop()
     }
@@ -307,6 +338,7 @@ final class AppState {
         isPaired = false
         pairedDeviceName = nil
         pairedDevice = nil
+        connectionTransport = nil
         status = .waitingForPhone
         // A different phone's conversations must not survive into the next pairing.
         history.clearAll()
@@ -349,7 +381,12 @@ final class AppState {
 
         case "device.state":
             if let m = try? Wire.decode(DeviceState.self, from: data) {
-                if let value = m.transport { currentTransport = MirrorRoute(rawValue: value) }
+                if let value = m.transport {
+                    let route = MirrorRoute(rawValue: value)
+                    currentTransport = route
+                    clipboard?.setTransport(value)
+                    Task { @MainActor in self.connectionTransport = route }
+                }
                 Task { @MainActor in
                     if let b = m.battery { self.battery = b }
                     self.charging = m.charging ?? false
@@ -599,6 +636,7 @@ final class AppState {
         peerCapabilities = caps
         currentTransport = hello.transport.flatMap(MirrorRoute.init(rawValue:))
         pendingBinary = nil
+        clipboard?.setTransport(hello.transport)
         clipboard?.setPeerSupportsImages(
             peerCapabilities.contains(Proto.imageClipboardCapability)
         )
@@ -610,8 +648,11 @@ final class AppState {
             hosts: advertisedHosts,
             port: macPort,
             usbPort: usbStatus.isReady ? macPort : nil,
-            relayHost: relayHostIfOnline,
-            relayRoom: relayRoomIfOnline
+            capabilities: [Proto.imageClipboardCapability,
+                           Proto.fileTransferCapability,
+                           Proto.mirrorVideoCapability,
+                           Proto.mirrorControlCapability,
+                           Proto.mediaControlCapability]
         ))
 
         let didPair = issued != nil
@@ -622,6 +663,7 @@ final class AppState {
             self.isPaired = true
             self.pairedDeviceName = hello.device.name
             self.capabilities = caps
+            self.connectionTransport = hello.transport.flatMap(MirrorRoute.init(rawValue:))
             self.mirror.updateRoute(hello.transport)
             // The pairing token was just spent and rotated. Without rebuilding here the
             // menu bar keeps rendering a QR for the dead one, and the next scan — which
@@ -1019,17 +1061,7 @@ final class AppState {
         guard let server else { return }
         send(MacHosts(hosts: advertisedHosts,
                       port: Int(server.port),
-                      usbPort: usbStatus.isReady ? Int(server.port) : nil,
-                      relayHost: relayHostIfOnline,
-                      relayRoom: relayRoomIfOnline))
-    }
-
-    private var relayHostIfOnline: String? {
-        relayStatus.isOnline ? Relay.host : nil
-    }
-
-    private var relayRoomIfOnline: String? {
-        relayStatus.isOnline ? relayBridge?.roomId : nil
+                      usbPort: usbStatus.isReady ? Int(server.port) : nil))
     }
 
     /// Rebuilds the QR from the live server identity, addresses, token and USB state.
@@ -1054,12 +1086,6 @@ final class AppState {
         // the adb binary is bundled, so it stayed true with no phone attached — and the
         // phone then spent its first connection attempt on a loopback port nothing served.
         if usbStatus.isReady { payload["usbPort"] = Int(server.port) }
-        // Only while the relay has actually accepted us. Advertising a room no Mac is
-        // hosting would cost the phone a doomed round trip on every reconnect.
-        if let host = relayHostIfOnline, let room = relayRoomIfOnline {
-            payload["relayHost"] = host
-            payload["relayRoom"] = room
-        }
         if let data = try? JSONSerialization.data(withJSONObject: payload),
            let str = String(data: data, encoding: .utf8) {
             pairingPayload = str

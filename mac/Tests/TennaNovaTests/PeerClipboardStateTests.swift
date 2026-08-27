@@ -52,4 +52,10 @@ struct PeerClipboardStateTests {
         #expect(before)
         #expect(afterReset)
     }
+
+    @Test func bluetoothUsesASmallerClipboardImageTarget() {
+        #expect(PasteboardBridge.transferLimit(for: "bluetooth") == 4 * 1024 * 1024)
+        #expect(PasteboardBridge.transferLimit(for: "lan") == Proto.maxImageBytes)
+        #expect(PasteboardBridge.transferLimit(for: "usb") == Proto.maxImageBytes)
+    }
 }

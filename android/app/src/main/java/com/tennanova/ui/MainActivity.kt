@@ -112,6 +112,24 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    private val bluetoothPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshAccessState()
+        RuntimeStatusStore.connectionPreferenceChanged()
+    }
+
+    private fun enableBluetooth() {
+        if (!viewModel.bluetoothPermissionGranted()) {
+            viewModel.noteBluetoothAsked()
+            bluetoothPermissions.launch(
+                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            )
+        } else {
+            startActivity(Intent(AndroidSettings.ACTION_BLUETOOTH_SETTINGS))
+        }
+    }
+
     private fun setSmsEnabled(enabled: Boolean) {
         if (!enabled) {
             viewModel.setSmsEnabled(false)
@@ -222,6 +240,9 @@ class MainActivity : ComponentActivity() {
                     onUnpair = viewModel::unpair,
                     onSetSmsEnabled = ::setSmsEnabled,
                     onSetCallsEnabled = ::setCallsEnabled,
+                    onSetPreferUsb = viewModel::setPreferUsb,
+                    onEnableBluetooth = ::enableBluetooth,
+                    onConnectBluetoothNow = viewModel::connectBluetoothNow,
                     onGrantCallControl = ::requestCallControl,
                     onStartMirror = ::startMirror,
                     onStopMirror = {
@@ -445,6 +466,10 @@ class MainActivity : ComponentActivity() {
                 // Transient: the hero owns connection status from here, and this line
                 // must not outlive the attempt it describes.
                 viewModel.setMessage("Setup complete.", transient = true)
+                if (viewModel.isPaired() && !viewModel.bluetoothPermissionGranted() &&
+                    !viewModel.bluetoothAsked()) {
+                    enableBluetooth()
+                }
             }
         }
     }

@@ -26,6 +26,20 @@ enum USBBridgeStatus: Equatable {
         }
     }
 
+    /// The same state in two words, for a `Form` row where the label already says "USB".
+    /// `label` stays the long form and is shown as the row's tooltip.
+    var summary: String {
+        switch self {
+        case .searching:          return "Checking…"
+        case .adbUnavailable:     return "Unavailable"
+        case .waitingForPhone:    return "Not connected"
+        case .needsAuthorization: return "Needs approval"
+        case .multiplePhones:     return "Multiple phones"
+        case .ready:              return "Connected"
+        case .failed:             return "Failed"
+        }
+    }
+
     var isReady: Bool {
         if case .ready = self { return true }
         return false

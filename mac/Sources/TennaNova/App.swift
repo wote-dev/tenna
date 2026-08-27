@@ -55,7 +55,7 @@ struct TennaNovaApp: App {
             AppearanceSettingsView()
                 .environment(delegate.state)
         }
-        .defaultSize(width: 440, height: 220)
+        .defaultSize(width: 440, height: 390)
     }
 }
 

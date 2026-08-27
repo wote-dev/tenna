@@ -3,18 +3,17 @@ package com.tennanova.net
 /**
  * Which route is carrying the session.
  *
- * Worth surfacing rather than collapsing into "connected": a relayed session works, but
- * it depends on a server being up and it is slower than the same phone on the same desk
- * over Wi-Fi. Someone debugging why sync feels sluggish deserves to see which one it is.
+ * Worth surfacing rather than collapsing into "connected": screen mirroring is available
+ * on LAN and USB, while Bluetooth deliberately carries the everyday control plane only.
  */
 enum class ConnectionTransport {
-    NONE, LAN, USB, RELAY;
+    NONE, LAN, BLUETOOTH, USB;
 
     val wire: String?
         get() = when (this) {
             LAN -> "lan"
+            BLUETOOTH -> "bluetooth"
             USB -> "usb"
-            RELAY -> "relay"
             NONE -> null
         }
 }

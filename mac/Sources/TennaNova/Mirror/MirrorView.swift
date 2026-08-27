@@ -24,10 +24,10 @@ struct MirrorView: View {
                 Text("View only — enable Tennanova Accessibility on your phone for controls")
                     .font(.caption)
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, Tenna.Spacing.m)
+                    .padding(.vertical, Tenna.Spacing.s)
                     .background(.black.opacity(0.7), in: .capsule)
-                    .padding(10)
+                    .padding(Tenna.Spacing.s)
             }
         }
         .toolbar {
@@ -44,9 +44,13 @@ struct MirrorView: View {
                     Label("Recents", systemImage: "square.on.square")
                 }
                 .disabled(!state.mirror.controlAvailable)
+            }
 
-                Divider()
+            // The phone's three navigation keys are one group; ending the session is not
+            // one of them. A spacer says that where a `Divider()` inside the group did not.
+            ToolbarSpacer(.fixed, placement: .primaryAction)
 
+            ToolbarItem(placement: .primaryAction) {
                 Button(role: .destructive) { state.stopMirroring() } label: {
                     Label("Stop", systemImage: "stop.fill")
                 }
@@ -59,7 +63,7 @@ struct MirrorView: View {
     }
 
     private var statusOverlay: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Tenna.Spacing.m) {
             ProgressView()
                 .controlSize(.large)
                 .opacity(state.mirror.phase == .approvalRequired || state.mirror.phase == .starting ? 1 : 0)
@@ -72,17 +76,20 @@ struct MirrorView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else if !state.mirror.canMirror {
-                Text("Connect directly over local Wi-Fi or USB. Relay connections cannot carry screen video.")
+                Text("Connect over local Wi-Fi or USB. Bluetooth carries sync and media controls, not screen video.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
         }
-        .padding(24)
+        .padding(Tenna.Spacing.xl)
         .frame(maxWidth: 330)
         .foregroundStyle(.white)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
-        .padding(24)
+        // The one panel in the app floating over live video, which is exactly what glass
+        // is for. This was also the last place bypassing the design system with a raw
+        // material and a squared-off `RoundedRectangle`.
+        .floatingGlass(cornerRadius: Tenna.Radius.large, interactive: false)
+        .padding(Tenna.Spacing.xl)
     }
 }
 

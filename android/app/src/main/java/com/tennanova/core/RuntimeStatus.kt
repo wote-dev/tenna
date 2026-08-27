@@ -66,6 +66,7 @@ data class RuntimeSnapshot(
     val connection: ConnectionStatus = ConnectionStatus.UNPAIRED,
     val transport: ConnectionTransport = ConnectionTransport.NONE,
     val connectionServiceRunning: Boolean = false,
+    val manualBluetoothAttemptActive: Boolean = false,
     val pairingConfirmed: Boolean = false,
     val macName: String? = null,
     val clipboard: ClipboardAccessStatus = ClipboardAccessStatus.NEEDS_ACCESSIBILITY,
@@ -122,6 +123,10 @@ object RuntimeStatusStore {
         mutable.update { it.copy(connectionServiceRunning = running) }
     }
 
+    fun updateManualBluetoothAttempt(active: Boolean) {
+        mutable.update { it.copy(manualBluetoothAttemptActive = active) }
+    }
+
     fun updateSms(status: SmsAccessStatus, threadCount: Int? = null) {
         mutable.update {
             it.copy(sms = status, smsThreadCount = threadCount ?: it.smsThreadCount)
@@ -175,6 +180,8 @@ object RuntimeStatusStore {
         true
     } ?: false
     fun pairingChanged() = serviceRef.get()?.onPairingChanged()
+    fun connectionPreferenceChanged() = serviceRef.get()?.onConnectionPreferenceChanged()
+    fun connectBluetoothNow(): Boolean = serviceRef.get()?.onConnectBluetoothNow() == true
 
     /** The UI's way to hand shared documents to the service that owns the socket. */
     fun sendFiles(uris: List<android.net.Uri>): Boolean = serviceRef.get()?.let {

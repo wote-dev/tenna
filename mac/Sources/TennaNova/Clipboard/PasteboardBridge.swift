@@ -49,6 +49,7 @@ final class PasteboardBridge {
     private var timer: Timer?
     private var seq = 0
     private var peerSupportsImages = false
+    private var maximumTransferBytes = Proto.maxImageBytes
     private var peer = PeerClipboardState()
 
     init(pasteboard: NSPasteboard = .general) {
@@ -76,6 +77,12 @@ final class PasteboardBridge {
 
     func setPeerSupportsImages(_ supported: Bool) {
         DispatchQueue.main.async { [weak self] in self?.peerSupportsImages = supported }
+    }
+
+    func setTransport(_ transport: String?) {
+        DispatchQueue.main.async { [weak self] in
+            self?.maximumTransferBytes = Self.transferLimit(for: transport)
+        }
     }
 
     /// Pushes the current pasteboard to a phone that has just said hello. Skips content the
@@ -220,13 +227,14 @@ final class PasteboardBridge {
     }
 
     private func prepared(raw: Data, mime: String, image: NSImage, name: String?) -> LocalImage? {
-        if raw.count <= Proto.maxImageBytes, Self.androidDecodableMIMEs.contains(mime.lowercased()) {
+        if raw.count <= maximumTransferBytes,
+           Self.androidDecodableMIMEs.contains(mime.lowercased()) {
             return LocalImage(data: raw, mime: mime, sha256: Self.sha256(raw), name: name)
         }
 
-        for edge in [4096, 3072, 2048, 1536, 1024] {
+        for edge in [4096, 3072, 2048, 1536, 1024, 768, 512] {
             guard let optimized = Self.optimizedData(for: image, maxEdge: edge) else { continue }
-            if optimized.data.count <= Proto.maxImageBytes {
+            if optimized.data.count <= maximumTransferBytes {
                 onTransferStatus?("Large image optimized for transfer")
                 return LocalImage(data: optimized.data, mime: optimized.mime,
                                   sha256: Self.sha256(optimized.data), name: name)
@@ -237,12 +245,17 @@ final class PasteboardBridge {
     }
 
     private static let maxSourceBytes = 100 * 1024 * 1024
+    static let bluetoothMaxImageBytes = 4 * 1024 * 1024
     private static let maxImageEdge = 32_768
     private static let maxImagePixels = 100_000_000
     private static let androidDecodableMIMEs: Set<String> = [
         "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif",
         "image/heic", "image/heif", "image/avif", "image/bmp", "image/x-ms-bmp"
     ]
+
+    static func transferLimit(for transport: String?) -> Int {
+        transport == "bluetooth" ? bluetoothMaxImageBytes : Proto.maxImageBytes
+    }
 
     static func optimizedData(for image: NSImage, maxEdge: Int) -> (data: Data, mime: String)? {
         let source = image.size

@@ -15,8 +15,12 @@ struct ThreadView: View {
         Group {
             if let thread {
                 transcript(thread)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { composer(thread) }
+                    // A bar, not an inset: the composer is chrome pinned below the
+                    // transcript, and as a bar the system gives it the treatment every
+                    // other bottom bar on the platform gets.
+                    .safeAreaBar(edge: .bottom, spacing: 0) { composer(thread) }
                     .navigationTitle(thread.title)
+                    .navigationSubtitle(headerSubtitle(thread))
             } else {
                 // The log evicts the oldest threads past its cap, so a selection can
                 // outlive what it points at.
@@ -39,7 +43,6 @@ struct ThreadView: View {
         }
         .toolbar {
             if let thread {
-                ToolbarItem(placement: .principal) { toolbarIdentity(thread) }
                 ToolbarItem(placement: .primaryAction) { conversationMenu(thread) }
             }
         }
@@ -47,20 +50,11 @@ struct ThreadView: View {
 
     // MARK: - Header
 
-    private func toolbarIdentity(_ thread: ConversationThread) -> some View {
-        HStack(spacing: 10) {
-            Avatar(image: state.icons[thread.iconHash],
-                   monogram: thread.title.monogram, size: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(thread.title).font(.headline).lineLimit(1)
-                Text(headerSubtitle(thread))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
+    /// The title and subtitle are the window's, not a view drawn into the middle of the
+    /// toolbar. A `.principal` item put the avatar, the name and the app label in a
+    /// floating capsule an inch to the right of the title bar already saying the name —
+    /// two identities for one conversation, and neither where macOS looks for it.
+    ///
     /// SMS threads say the number, which is the useful thing when a contact has several
     /// or when there is no contact at all. Everything else says which app it came from.
     private func headerSubtitle(_ thread: ConversationThread) -> String {
@@ -87,9 +81,8 @@ struct ThreadView: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Label("Conversation Actions", systemImage: "ellipsis")
             }
-            .menuStyle(.borderlessButton)
             .help("Conversation actions")
         } else {
             EmptyView()
@@ -113,12 +106,11 @@ struct ThreadView: View {
                             .id(message.id)
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 18)
+                .padding(.horizontal, Tenna.Spacing.xl)
+                .padding(.vertical, Tenna.Spacing.l)
                 .frame(maxWidth: 820)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .tennaScrollEdge([.top, .bottom])
             .onChange(of: thread.messages.last?.id) { _, id in
                 guard let id else { return }
                 withAnimation { proxy.scrollTo(id, anchor: .bottom) }
@@ -136,12 +128,12 @@ struct ThreadView: View {
 
     @ViewBuilder
     private func composer(_ thread: ConversationThread) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Tenna.Spacing.s) {
             if let reason = unavailableReason(thread) {
                 StatusRow(reason, symbol: "info.circle")
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .contentSurface(.inset, cornerRadius: 14)
+                    .groupedSurface(cornerRadius: Tenna.Radius.medium)
             } else {
                 HStack(spacing: 8) {
                     TextField("Message \(thread.title)", text: $draft, axis: .vertical)
@@ -155,18 +147,17 @@ struct ThreadView: View {
                             .font(.system(size: 14, weight: .bold))
                             .frame(width: 20, height: 20)
                     }
-                    .adaptiveGlassButton(prominent: true)
+                    .buttonStyle(.glassProminent)
                     .disabled(!canSend)
                     .help("Send message")
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
-                .adaptiveGlass(cornerRadius: 18)
+                .floatingGlass(cornerRadius: Tenna.Radius.medium)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, 14)
+        .padding(.horizontal, Tenna.Spacing.l)
+        .padding(.vertical, Tenna.Spacing.m)
     }
 
     private var canSend: Bool {
@@ -255,11 +246,13 @@ struct MessageBubble: View {
                     // percent of the window's own background, and the incoming bubbles
                     // simply vanished. A tint of the foreground reads in both appearances.
                     .background(isOurs ? Tenna.accentFill : Tenna.incomingBubble,
-                                in: .rect(cornerRadius: 18, style: .continuous))
+                                in: .rect(cornerRadius: Tenna.Radius.medium,
+                                          style: .continuous))
                     .foregroundStyle(isOurs ? Color.white : Color.primary)
                     .overlay {
                         if !isOurs {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            RoundedRectangle(cornerRadius: Tenna.Radius.medium,
+                                             style: .continuous)
                                 .strokeBorder(Tenna.surfaceBorder, lineWidth: 0.6)
                         }
                     }

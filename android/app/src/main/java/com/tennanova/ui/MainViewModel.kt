@@ -11,6 +11,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import com.tennanova.core.CallAccessStatus
 import com.tennanova.core.ConnectionStatus
+import com.tennanova.core.ConnectionPreference
 import com.tennanova.core.PairingPayload
 import com.tennanova.core.RuntimeStatusStore
 import com.tennanova.files.TransferItem
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import com.tennanova.net.ConnectionTransport
+import com.tennanova.net.BluetoothClient
 import com.tennanova.mirror.MirrorSnapshot
 import kotlinx.coroutines.launch
 
@@ -30,9 +32,14 @@ data class MainUiState(
     val paired: Boolean = false,
     val transport: ConnectionTransport = ConnectionTransport.NONE,
     val connectionServiceRunning: Boolean = false,
+    val manualBluetoothAttemptActive: Boolean = false,
     val pairingConfirmed: Boolean = false,
     val macName: String? = null,
     val host: String? = null,
+    val connectionPreference: ConnectionPreference = ConnectionPreference.WIRELESS_FIRST,
+    val bluetoothSupported: Boolean = true,
+    val bluetoothEnabled: Boolean = false,
+    val bluetoothPermissionGranted: Boolean = false,
     val listenerEnabled: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val connection: ConnectionStatus = ConnectionStatus.UNPAIRED,
@@ -100,9 +107,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             paired = pair.paired,
             transport = runtime.transport,
             connectionServiceRunning = runtime.connectionServiceRunning,
+            manualBluetoothAttemptActive = runtime.manualBluetoothAttemptActive,
             pairingConfirmed = pair.confirmed || runtime.pairingConfirmed,
             macName = runtime.macName ?: pair.macName,
             host = pair.host,
+            connectionPreference = pair.preference,
+            bluetoothSupported = pair.bluetoothSupported,
+            bluetoothEnabled = pair.bluetoothEnabled,
+            bluetoothPermissionGranted = pair.bluetoothPermissionGranted,
             listenerEnabled = listener,
             accessibilityEnabled = accessibility,
             connection = when {
@@ -163,6 +175,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else if (RuntimeStatusStore.state.value.clipboard != ClipboardAccessStatus.ERROR) {
             RuntimeStatusStore.updateClipboard(ClipboardAccessStatus.READY)
         }
+        pairing.value = pairingState()
     }
 
     /**
@@ -257,6 +270,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         RuntimeStatusStore.pairingChanged()
     }
 
+    fun setPreferUsb(enabled: Boolean) {
+        settings.connectionPreference = if (enabled) ConnectionPreference.USB_FIRST
+            else ConnectionPreference.WIRELESS_FIRST
+        pairing.value = pairingState()
+        RuntimeStatusStore.connectionPreferenceChanged()
+        show(Banner(if (enabled) "USB gets a one-second head start."
+            else "Wi-Fi and Bluetooth are preferred.", transient = true))
+    }
+
+    fun connectBluetoothNow() {
+        RuntimeStatusStore.connectBluetoothNow()
+    }
+
+    fun isPaired(): Boolean = settings.isPaired
+    fun bluetoothAsked(): Boolean = settings.bluetoothAsked
+    fun noteBluetoothAsked() { settings.bluetoothAsked = true }
+    fun bluetoothPermissionGranted(): Boolean = BluetoothClient.readiness(getApplication()).permissionGranted
+
     /**
      * Whether the POST_NOTIFICATIONS prompt has already been shown once. Deliberately not
      * persisted: it exists to stop one session asking twice, not to remember an answer
@@ -268,17 +299,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         show(value?.let { Banner(it, transient) })
     }
 
-    private fun pairingState() = PairState(
-        settings.isPaired,
-        settings.isPairingConfirmed,
-        settings.macName,
-        settings.host
-    )
+    private fun pairingState(): PairState {
+        val bluetooth = BluetoothClient.readiness(getApplication())
+        return PairState(
+            settings.isPaired,
+            settings.isPairingConfirmed,
+            settings.macName,
+            settings.host,
+            settings.connectionPreference,
+            bluetooth.supported,
+            bluetooth.enabled,
+            bluetooth.permissionGranted
+        )
+    }
     private data class PairState(
         val paired: Boolean,
         val confirmed: Boolean,
         val macName: String?,
-        val host: String?
+        val host: String?,
+        val preference: ConnectionPreference,
+        val bluetoothSupported: Boolean,
+        val bluetoothEnabled: Boolean,
+        val bluetoothPermissionGranted: Boolean
     )
 
     private companion object {

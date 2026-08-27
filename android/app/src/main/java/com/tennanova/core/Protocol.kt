@@ -2,7 +2,6 @@ package com.tennanova.core
 
 import com.tennanova.calls.CallAction
 import com.tennanova.calls.CallSnapshot
-import com.tennanova.net.RelayConfig
 import com.tennanova.media.MediaSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,9 +80,8 @@ object Proto {
     const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
 
     /**
-     * One `file.chunk` body. Not arbitrary: the relay re-chunks at 32 KiB with 2 MiB of
-     * backpressure, OkHttp closes a socket whose outbound queue passes 16 MiB, and a
-     * whole-file frame would move the progress bar exactly once.
+     * One `file.chunk` body. Small enough for bounded Bluetooth backpressure and large
+     * enough that LAN/USB acknowledgements are not a meaningful share of traffic.
      */
     const val FILE_CHUNK_BYTES = 256 * 1024
 
@@ -138,12 +136,6 @@ data class PairingPayload(
      * sends only `host`, and the list is then just that one entry.
      */
     val hosts: List<String> = listOf(host),
-    /**
-     * How to reach this Mac when the local network carries nothing between its own
-     * clients. Absent when the Mac has no relay, or has not reached it yet.
-     */
-    val relayHost: String? = null,
-    val relayRoom: String? = null
 ) {
     companion object {
         fun parse(raw: String): PairingPayload? {
@@ -158,23 +150,12 @@ data class PairingPayload(
                 val hosts = (listOf(host) + hostList(o.optJSONArray("hosts")))
                     .filter { isValidHost(it) }
                     .distinct()
-                // Both or neither: half a relay target is a guaranteed doomed round trip
-                // on every reconnect, and it is silently useless rather than loudly wrong.
-                val relayHost = o.optString("relayHost").trim()
-                    .takeIf { RelayConfig.isValidHost(it) }
-                val relayRoom = o.optString("relayRoom").trim()
-                    .takeIf { RelayConfig.isValidRoom(it) }
-                val relay = if (relayHost != null && relayRoom != null) {
-                    relayHost to relayRoom
-                } else null
                 if (!isValidHost(host) ||
                     port !in 1..65535 ||
                     usbPort != null && usbPort !in 1..65535 ||
                     runCatching { Base64.getDecoder().decode(spki).size }.getOrNull() != 32 ||
                     runCatching { Base64.getDecoder().decode(token).size }.getOrNull() != 32
-                ) null else PairingPayload(
-                    host, port, spki, token, usbPort, hosts, relay?.first, relay?.second
-                )
+                ) null else PairingPayload(host, port, spki, token, usbPort, hosts)
             } catch (_: Exception) {
                 null
             }

@@ -6,15 +6,21 @@ import SwiftUI
 /// caption-Label-with-a-tint construction six times and the same wrapping incantation
 /// eight. Two views could get away with that; a window, a sidebar, a transcript and a
 /// device pane cannot. `android/.../ui/TennaTheme.kt` is the visual reference.
+///
+/// The colour list is deliberately short. An earlier version of this file also owned the
+/// window's background — a tinted base under three radial glows — and every surface in the
+/// app was a bordered, drop-shadowed card floating on top of it. That is a web dashboard,
+/// not a Mac window. The background is now the system's, the cards are flat grouped fills,
+/// and what remains here is the accent, the two fills that need fixed contrast, and the
+/// substitutes used when someone turns transparency off.
 enum Tenna {
     /// The brand sky, matching `TennaTheme.kt`'s `primary`, so the two apps read as one
     /// product. Tints, dots and monograms only — see ``accentFill`` for anything that
     /// carries white text.
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.490, green: 0.827, blue: 0.988, alpha: 1)   // #7DD3FC
-            : NSColor(srgbRed: 0.008, green: 0.451, blue: 0.690, alpha: 1)   // #0273B0
-    })
+    static let accent = dynamic(
+        light: NSColor(srgbRed: 0.008, green: 0.451, blue: 0.690, alpha: 1),  // #0273B0
+        dark:  NSColor(srgbRed: 0.490, green: 0.827, blue: 0.988, alpha: 1)   // #7DD3FC
+    )
 
     /// The accent as a *fill behind white text* — message bubbles, unread badges.
     ///
@@ -25,53 +31,24 @@ enum Tenna {
     static let accentFill = Color(.sRGB, red: 0.008, green: 0.451, blue: 0.690, opacity: 1)
 
     /// Picks between two values by appearance.
-    ///
-    /// `Tenna.accent` and `Tenna.backdrop` above spell this out longhand because they were
-    /// written before there was a second caller. Everything added since goes through here.
     static func dynamic(light: NSColor, dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
         })
     }
 
-    static let canvasBase = dynamic(
-        light: NSColor(srgbRed: 0.925, green: 0.949, blue: 0.980, alpha: 1),
-        dark:  NSColor(srgbRed: 0.035, green: 0.051, blue: 0.086, alpha: 1)
-    )
-
-    static let skyGlow = dynamic(
-        light: NSColor(srgbRed: 0.50, green: 0.80, blue: 0.98, alpha: 0.46),
-        dark:  NSColor(srgbRed: 0.06, green: 0.36, blue: 0.62, alpha: 0.34)
-    )
-
-    static let lavenderGlow = dynamic(
-        light: NSColor(srgbRed: 0.77, green: 0.66, blue: 0.96, alpha: 0.30),
-        dark:  NSColor(srgbRed: 0.34, green: 0.20, blue: 0.58, alpha: 0.30)
-    )
-
-    static let warmGlow = dynamic(
-        light: NSColor(srgbRed: 1.00, green: 0.78, blue: 0.60, alpha: 0.17),
-        dark:  NSColor(srgbRed: 0.48, green: 0.22, blue: 0.20, alpha: 0.12)
-    )
-
+    /// The hairline still wanted by the few things that clip an image — an avatar, the QR
+    /// frame. Grouped surfaces draw no border at all; a fill and a border together are what
+    /// made the old cards look pasted on.
     static let surfaceBorder = dynamic(
         light: NSColor(srgbRed: 0.08, green: 0.12, blue: 0.20, alpha: 0.11),
         dark:  NSColor(white: 1, alpha: 0.18)
     )
 
-    static let surfaceShadow = dynamic(
-        light: NSColor(srgbRed: 0.06, green: 0.10, blue: 0.18, alpha: 0.12),
-        dark:  NSColor(white: 0, alpha: 0.30)
-    )
-
+    /// What every translucent surface becomes under Accessibility → Reduce transparency.
     static let opaqueSurface = dynamic(
         light: NSColor(srgbRed: 0.965, green: 0.975, blue: 0.990, alpha: 1),
         dark:  NSColor(srgbRed: 0.090, green: 0.108, blue: 0.155, alpha: 1)
-    )
-
-    static let selectionFill = dynamic(
-        light: NSColor(srgbRed: 0.12, green: 0.54, blue: 0.78, alpha: 0.18),
-        dark:  NSColor(srgbRed: 0.35, green: 0.72, blue: 0.94, alpha: 0.20)
     )
 
     static let separator = dynamic(
@@ -81,12 +58,33 @@ enum Tenna {
 
     /// The fill behind a message from the other person.
     ///
-    /// A flat `primary.opacity(0.09)` reads on a dark ground and all but disappears over
-    /// `.ultraThinMaterial` on the light gradient, which left incoming bubbles shapeless.
+    /// A flat `primary.opacity(0.09)` reads on a dark ground and all but disappears on a
+    /// light one, which left incoming bubbles shapeless.
     static let incomingBubble = dynamic(
         light: NSColor(srgbRed: 0.06, green: 0.09, blue: 0.16, alpha: 0.10),
         dark:  NSColor(white: 1, alpha: 0.11)
     )
+
+    /// Padding and stack spacing, so a layout is described in steps rather than in whatever
+    /// number looked right that afternoon. The old file had none, and the call sites drifted
+    /// across 5, 6, 7, 8, 9, 10, 12, 14, 18, 20, 22, 24, 28 and 36.
+    enum Spacing {
+        static let xs: CGFloat = 4
+        static let s: CGFloat = 8
+        static let m: CGFloat = 12
+        static let l: CGFloat = 16
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
+    }
+
+    /// Radii for *free-standing* shapes. Anything nested inside another rounded container
+    /// should use `ConcentricRectangle(corners: .concentric)` instead, so the inner curve is
+    /// derived from the outer one rather than guessed at.
+    enum Radius {
+        static let small: CGFloat = 10
+        static let medium: CGFloat = 14
+        static let large: CGFloat = 20
+    }
 
     static func batteryIcon(_ level: Int) -> String {
         switch level {
@@ -115,139 +113,163 @@ enum Tenna {
     }
 }
 
-/// A quiet ambient canvas. The colour underneath material is what gives glass life; this
-/// deliberately does not animate continuously, which keeps a utility window calm all day.
-struct TennaBackdrop: View {
-    var body: some View {
-        ZStack {
-            Tenna.canvasBase
-            RadialGradient(colors: [Tenna.skyGlow, .clear],
-                           center: .topLeading, startRadius: 30, endRadius: 620)
-            RadialGradient(colors: [Tenna.lavenderGlow, .clear],
-                           center: .bottomTrailing, startRadius: 20, endRadius: 700)
-            RadialGradient(colors: [Tenna.warmGlow, .clear],
-                           center: UnitPoint(x: 0.72, y: 0.10),
-                           startRadius: 10, endRadius: 440)
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
-}
+// MARK: - Surfaces
 
-enum TennaSurfaceRole {
-    case card
-    case inset
-}
-
-/// Standard material belongs to content; Liquid Glass is reserved for controls and
-/// navigation. Keeping those layers distinct prevents a screenful of equally shiny cards.
-struct ContentSurface: ViewModifier {
-    var role: TennaSurfaceRole = .card
-    var cornerRadius: CGFloat = 22
+/// A block of grouped content: a fill, a radius, and nothing else.
+///
+/// No border and no shadow, deliberately. Those were the two things making every card in
+/// this app look like it had been dropped on top of the window rather than built into it.
+/// The system draws the window and the sidebar; content sits *in* that, one step lighter.
+struct GroupedSurface: ViewModifier {
+    var cornerRadius: CGFloat = Tenna.Radius.large
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let material = role == .card ? Material.thin : Material.ultraThin
-        content
-            .background(reduceTransparency ? AnyShapeStyle(Tenna.opaqueSurface)
-                                           : AnyShapeStyle(material),
-                        in: shape)
-            .overlay(shape.strokeBorder(Tenna.surfaceBorder, lineWidth: 0.8))
-            .shadow(color: Tenna.surfaceShadow,
-                    radius: role == .card ? 18 : 8,
-                    y: role == .card ? 8 : 3)
+        content.background(
+            reduceTransparency ? AnyShapeStyle(Tenna.opaqueSurface)
+                               : AnyShapeStyle(.background.secondary),
+            in: .rect(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
-/// An interactive layer. macOS 26 gets the system's optical Liquid Glass; macOS 14–15
-/// receive the same geometry and hierarchy using standard material.
-struct AdaptiveGlass: ViewModifier {
-    var cornerRadius: CGFloat = 16
+/// Liquid Glass, reserved for things that genuinely float above the content: the call
+/// banner, the drop overlay, the mirror window's controls. Cards do not get this — a
+/// screenful of equally shiny surfaces has no hierarchy left to read.
+struct FloatingGlass: ViewModifier {
+    var cornerRadius: CGFloat = Tenna.Radius.medium
     var interactive = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            content
-                .background(reduceTransparency ? AnyShapeStyle(Tenna.opaqueSurface)
-                                               : AnyShapeStyle(Material.thin),
-                            in: shape)
-                .overlay(shape.strokeBorder(Tenna.surfaceBorder, lineWidth: 0.8))
-                .shadow(color: Tenna.surfaceShadow, radius: 12, y: 5)
-        }
+        content.glassEffect(interactive ? .regular.interactive() : .regular,
+                            in: .rect(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
 extension View {
-    func contentSurface(_ role: TennaSurfaceRole = .card,
-                        cornerRadius: CGFloat = 22) -> some View {
-        modifier(ContentSurface(role: role, cornerRadius: cornerRadius))
+    func groupedSurface(cornerRadius: CGFloat = Tenna.Radius.large) -> some View {
+        modifier(GroupedSurface(cornerRadius: cornerRadius))
     }
 
-    func adaptiveGlass(cornerRadius: CGFloat = 16, interactive: Bool = true) -> some View {
-        modifier(AdaptiveGlass(cornerRadius: cornerRadius, interactive: interactive))
+    func floatingGlass(cornerRadius: CGFloat = Tenna.Radius.medium,
+                       interactive: Bool = true) -> some View {
+        modifier(FloatingGlass(cornerRadius: cornerRadius, interactive: interactive))
+    }
+}
+
+// MARK: - Cards
+
+/// A titled block of content. Four views used to declare their own private version of this
+/// — `DashboardCard`, `CallCard`'s wrapper, `TransferCard`'s, `NowPlayingCard`'s — each with
+/// its own padding and its own corner radius.
+struct TennaCard<Content: View>: View {
+    var title: String?
+    var symbol: String?
+    var minHeight: CGFloat?
+    @ViewBuilder let content: () -> Content
+
+    init(title: String? = nil,
+         symbol: String? = nil,
+         minHeight: CGFloat? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.symbol = symbol
+        self.minHeight = minHeight
+        self.content = content
     }
 
-    /// Kept as a source-compatible bridge while views migrate from the original modifier.
-    func glassPanel(cornerRadius: CGFloat = 16) -> some View {
-        contentSurface(.card, cornerRadius: cornerRadius)
-    }
-
-    @ViewBuilder
-    func adaptiveGlassButton(prominent: Bool = false) -> some View {
-        if #available(macOS 26.0, *) {
-            if prominent {
-                self.buttonStyle(.glassProminent)
-            } else {
-                self.buttonStyle(.glass)
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tenna.Spacing.m) {
+            if let title {
+                Label {
+                    Text(title)
+                } icon: {
+                    if let symbol { Image(systemName: symbol) }
+                }
+                .font(.headline)
+                .symbolRenderingMode(.hierarchical)
             }
-        } else if prominent {
-            self.buttonStyle(.borderedProminent)
-        } else {
-            self.buttonStyle(.bordered)
+            content()
         }
+        .padding(Tenna.Spacing.l)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+        .groupedSurface()
+    }
+}
+
+/// A heading, an optional plain-text action beside it, and a divided run of rows below.
+/// `CallsView` and `TransfersView` had this construction byte for byte.
+struct TennaListCard<Content: View>: View {
+    let title: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String,
+         actionTitle: String? = nil,
+         action: (() -> Void)? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.actionTitle = actionTitle
+        self.action = action
+        self.content = content
     }
 
-    @ViewBuilder
-    func tennaBackgroundExtension() -> some View {
-        if #available(macOS 26.0, *) {
-            self.backgroundExtensionEffect()
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func tennaScrollEdge(_ edges: Edge.Set) -> some View {
-        if #available(macOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.hard, for: edges)
-        } else {
-            self
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tenna.Spacing.s) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                if let actionTitle, let action {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            VStack(spacing: 0) { content() }
+                .padding(.horizontal, Tenna.Spacing.m)
+                .padding(.vertical, Tenna.Spacing.xs)
+                .groupedSurface()
         }
     }
 }
 
+// MARK: - Atoms
+
+/// A symbol at a deliberate size and tint.
+///
+/// The chip — a filled, bordered rounded square behind the glyph — used to be the only
+/// option, and it was applied to every sidebar row and every page header. Twelve tinted
+/// blue squares down the left edge of a window is what an Android or web app looks like;
+/// a Mac sidebar is bare symbols. The chip is now opt-in, and earns its place only where
+/// a single icon is carrying a whole empty state.
 struct SurfaceIcon: View {
+    enum Style {
+        case plain
+        case chip
+    }
+
     let symbol: String
     var tint: Color = Tenna.accent
     var size: CGFloat = 42
+    var style: Style = .plain
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.40, weight: .semibold))
-            .foregroundStyle(tint)
-            .frame(width: size, height: size)
-            .background(tint.opacity(0.13), in: .rect(cornerRadius: size * 0.32,
-                                                       style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
-                    .strokeBorder(tint.opacity(0.16), lineWidth: 0.8)
-            }
+        switch style {
+        case .plain:
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.52, weight: .regular))
+                .foregroundStyle(tint)
+                .symbolRenderingMode(.hierarchical)
+                .frame(width: size, height: size)
+        case .chip:
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.40, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background(tint.opacity(0.13), in: .rect(cornerRadius: size * 0.32,
+                                                          style: .continuous))
+        }
     }
 }
 
@@ -258,8 +280,8 @@ struct PageHeader: View {
     var tint: Color = Tenna.accent
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            SurfaceIcon(symbol: symbol, tint: tint, size: 48)
+        HStack(alignment: .center, spacing: Tenna.Spacing.m) {
+            SurfaceIcon(symbol: symbol, tint: tint, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.title2.weight(.semibold))
@@ -272,6 +294,9 @@ struct PageHeader: View {
     }
 }
 
+/// The system's empty state. This used to be a hand-built card — icon chip, headline,
+/// centred prose, its own surface — which is exactly what `ContentUnavailableView` is, only
+/// drawn by the app instead of by AppKit.
 struct FriendlyEmptyState: View {
     let title: String
     let message: String
@@ -279,20 +304,28 @@ struct FriendlyEmptyState: View {
     var tint: Color = Tenna.accent
 
     var body: some View {
-        VStack(spacing: 12) {
-            SurfaceIcon(symbol: symbol, tint: tint, size: 58)
-            Text(title)
-                .font(.headline)
+        ContentUnavailableView {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(tint)
+            }
+        } description: {
             Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(28)
         .frame(maxWidth: .infinity)
-        .contentSurface(.card, cornerRadius: 24)
     }
+}
+
+/// How a piece of connection status wants to be drawn.
+///
+/// The Device pane is a grouped `Form`, where a row is a label on the left and its value on
+/// the right. The menu bar popover has no room for two columns and reads better as a symbol
+/// and a sentence. Same facts, two shapes — and they must never disagree, which is why both
+/// come out of one view rather than being written twice.
+enum TennaRowStyle {
+    case status
+    case form
 }
 
 /// One line of status: a symbol, a sentence, a tint.
@@ -332,6 +365,26 @@ struct StatusRow: View {
     }
 }
 
+/// A `Form` row: a short name, a short value, and the long sentence behind both as a
+/// tooltip. The full sentences ("Connect your phone by USB, or use LAN") are what a person
+/// needs when something is wrong and pure noise when nothing is.
+struct StatusFormRow: View {
+    let name: String
+    let value: String
+    var detail: String?
+    var tint: Color?
+
+    var body: some View {
+        LabeledContent(name) {
+            Text(value)
+                .foregroundStyle(tint ?? .secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.trailing)
+        }
+        .help(detail ?? value)
+    }
+}
+
 /// Explanatory prose, which wraps rather than truncating. Line-capped for the reason
 /// described on `StatusRow`.
 struct Caption: View {
@@ -355,43 +408,74 @@ struct Caption: View {
 struct ReachabilityRows: View {
     @Environment(AppState.self) private var state
     var showHosts = true
+    var style: TennaRowStyle = .status
 
     var body: some View {
-        if showHosts {
-            StatusRow(
-                state.advertisedHosts.isEmpty
-                    ? "Waiting for a local network address."
-                    : "Ready on \(state.advertisedHosts.joined(separator: ", "))",
-                symbol: "network"
-            )
+        switch style {
+        case .status:
+            if showHosts {
+                StatusRow(hostSentence, symbol: "network")
+            }
+            StatusRow(state.usbStatus.label,
+                      symbol: state.usbStatus.isReady ? "cable.connector" : "wifi",
+                      tint: state.usbStatus.isReady ? Tenna.accent : .secondary)
+            StatusRow(state.bluetoothStatus.label,
+                      symbol: state.bluetoothStatus.isReady ? "wave.3.right" : "wave.3.right.circle",
+                      tint: state.bluetoothStatus.isReady ? Tenna.accent : .secondary)
+
+        case .form:
+            if showHosts {
+                StatusFormRow(name: "Address",
+                              value: state.advertisedHosts.isEmpty
+                                  ? "Waiting for an address"
+                                  : state.advertisedHosts.joined(separator: ", "),
+                              detail: hostSentence,
+                              tint: state.advertisedHosts.isEmpty ? .secondary : .primary)
+            }
+            StatusFormRow(name: "USB",
+                          value: state.usbStatus.summary,
+                          detail: state.usbStatus.label,
+                          tint: state.usbStatus.isReady ? Tenna.accent : nil)
+            StatusFormRow(name: "Bluetooth",
+                          value: state.bluetoothStatus.summary,
+                          detail: state.bluetoothStatus.label,
+                          tint: state.bluetoothStatus.isReady ? Tenna.accent : nil)
         }
+    }
 
-        StatusRow(state.usbStatus.label,
-                  symbol: state.usbStatus.isReady ? "cable.connector" : "wifi",
-                  tint: state.usbStatus.isReady ? Tenna.accent : .secondary)
-
-        // The relay is what makes "any network" true rather than aspirational, so its
-        // state is reported plainly rather than hidden until something fails.
-        StatusRow(state.relayStatus.label,
-                  symbol: state.relayStatus.isOnline ? "globe" : "globe.badge.chevron.backward",
-                  tint: state.relayStatus.isOnline ? Tenna.accent : .secondary)
+    private var hostSentence: String {
+        state.advertisedHosts.isEmpty
+            ? "Waiting for a local network address."
+            : "Ready on \(state.advertisedHosts.joined(separator: ", "))"
     }
 }
 
 /// What the server is doing right now, or that it is doing nothing and waiting.
 struct ConnectionAttemptRow: View {
     @Environment(AppState.self) private var state
+    var style: TennaRowStyle = .status
 
     var body: some View {
-        if let attempt = state.serverActivity.label {
-            StatusRow(attempt,
-                      symbol: state.serverActivity.isAttempting
-                          ? "arrow.triangle.2.circlepath"
-                          : "exclamationmark.triangle",
-                      tint: state.serverActivity.isAttempting ? .orange : .red)
-        } else {
-            StatusRow("Listening for a phone connection…",
-                      symbol: "antenna.radiowaves.left.and.right")
+        switch style {
+        case .status:
+            if let attempt = state.serverActivity.label {
+                StatusRow(attempt,
+                          symbol: state.serverActivity.isAttempting
+                              ? "arrow.triangle.2.circlepath"
+                              : "exclamationmark.triangle",
+                          tint: state.serverActivity.isAttempting ? .orange : .red)
+            } else {
+                StatusRow("Listening for a phone connection…",
+                          symbol: "antenna.radiowaves.left.and.right")
+            }
+
+        case .form:
+            StatusFormRow(name: "Status",
+                          value: state.serverActivity.label ?? "Listening",
+                          detail: state.serverActivity.label
+                              ?? "Listening for a phone connection.",
+                          tint: state.serverActivity.isAttempting ? .orange
+                                : state.serverActivity.label == nil ? nil : .red)
         }
     }
 }
@@ -403,7 +487,7 @@ struct PairingCode: View {
     @State private var copied = false
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Tenna.Spacing.s) {
             if let img = QRCode.image(from: state.pairingPayload) {
                 Image(nsImage: img)
                     // Nearest-neighbour: a QR is the one image that interpolation makes
@@ -414,10 +498,11 @@ struct PairingCode: View {
                     // Fixed white in both appearances, deliberately: a QR needs its light
                     // modules light and its quiet zone white, or a camera cannot read it.
                     .background(Color.white)
-                    .padding(10)
-                    .background(Color.white, in: .rect(cornerRadius: 20, style: .continuous))
+                    .padding(Tenna.Spacing.s)
+                    .background(Color.white,
+                                in: .rect(cornerRadius: Tenna.Radius.large, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: Tenna.Radius.large, style: .continuous)
                             .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
                     }
             } else {
@@ -436,7 +521,7 @@ struct PairingCode: View {
                       systemImage: copied ? "checkmark" : "doc.on.doc")
                     .frame(maxWidth: .infinity)
             }
-            .adaptiveGlassButton()
+            .buttonStyle(.glass)
         }
         .frame(maxWidth: .infinity)
     }

@@ -52,13 +52,15 @@ struct MainWindow: View {
         .overlay {
             if dropTargeted, state.supportsFileTransfer {
                 FileDropOverlay()
-                    .padding(14)
+                    .padding(Tenna.Spacing.m)
                     .allowsHitTesting(false)
                     .transition(.scale(scale: 0.97).combined(with: .opacity))
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: dropTargeted)
-        .background(TennaBackdrop().tennaBackgroundExtension())
+        // No painted background. The split view's own sidebar and window materials are the
+        // point of using it; the gradient that used to sit here hid both. The accent stays,
+        // on controls, where it is the one thing tying this window to the Android app.
         .tint(Tenna.accent)
         // A scene command must be supplied by the whole split view. Attaching it only to
         // the sidebar makes Command-N disappear whenever the detail pane owns focus.
@@ -111,20 +113,23 @@ struct MainWindow: View {
 private struct FileDropOverlay: View {
     var body: some View {
         VStack(spacing: 12) {
-            SurfaceIcon(symbol: "arrow.down.doc.fill", size: 64)
+            SurfaceIcon(symbol: "arrow.down.doc.fill", size: 56, style: .chip)
             Text("Drop to send to your phone")
                 .font(.title3.weight(.semibold))
             Text("Tennanova will open Files and show the transfer progress.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
-        .padding(36)
+        .padding(Tenna.Spacing.xxl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .adaptiveGlass(cornerRadius: 28, interactive: false)
+        // Genuinely floating above whichever pane is open, so this is one of the three
+        // places that earns glass. The dashed edge rides a concentric rectangle, deriving
+        // its curve from the window it is inset into rather than guessing at a radius.
+        .floatingGlass(cornerRadius: Tenna.Radius.large, interactive: false)
         .overlay {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Tenna.accent.opacity(0.58),
-                              style: StrokeStyle(lineWidth: 2, dash: [8, 7]))
+            ConcentricRectangle(corners: .concentric)
+                .stroke(Tenna.accent.opacity(0.58),
+                        style: StrokeStyle(lineWidth: 2, dash: [8, 7]))
         }
     }
 }

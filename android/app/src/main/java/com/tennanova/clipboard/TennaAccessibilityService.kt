@@ -41,6 +41,7 @@ class TennaAccessibilityService : AccessibilityService() {
     private var captureScheduled = false
     private var lastCaptureAt = 0L
     private var lastClipStamp = UNKNOWN_CLIP_STAMP
+    private var lastClipStampCheckAt = 0L
     private var lastSeenFingerprint: String? = null
     private val mirrorInputs = ArrayDeque<QueuedMirrorInput>()
     private var gestureBusy = false
@@ -63,7 +64,8 @@ class TennaAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val copySignal = isLikelyCopySignal(event)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val copySignal = isLikelyCopySignal(event, now)
         if (RuntimeStatusStore.state.value.connection != ConnectionStatus.CONNECTED) {
             // Worth a line: "I copied something and nothing happened" is otherwise invisible.
             if (copySignal) Log.i(TAG, "copy ignored — no Mac session")
@@ -71,7 +73,7 @@ class TennaAccessibilityService : AccessibilityService() {
         }
         // A moved clip timestamp is proof a copy happened, whatever gesture produced it. The
         // gesture heuristics stay as the fallback for when the platform withholds it.
-        val proof = clipboardStampMoved()
+        val proof = clipboardStampMoved(now, force = copySignal)
         if (!proof && !copySignal) return
         Log.i(
             TAG,
@@ -104,8 +106,8 @@ class TennaAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    private fun isLikelyCopySignal(event: AccessibilityEvent): Boolean =
-        copySignals.isCopySignal(event.copyFacts(), android.os.SystemClock.elapsedRealtime())
+    private fun isLikelyCopySignal(event: AccessibilityEvent, now: Long): Boolean =
+        copySignals.isCopySignal(event.copyFacts(), now)
 
     /**
      * The clip's metadata timestamp, which moves on every real copy.
@@ -118,7 +120,11 @@ class TennaAccessibilityService : AccessibilityService() {
         getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp
     }.getOrNull()
 
-    private fun clipboardStampMoved(): Boolean {
+    private fun clipboardStampMoved(now: Long, force: Boolean): Boolean {
+        // Window-content accessibility events can arrive hundreds of times a second.
+        // A known copy signal bypasses the throttle; speculative metadata reads do not.
+        if (!force && now - lastClipStampCheckAt < CLIP_STAMP_POLL_MS) return false
+        lastClipStampCheckAt = now
         val stamp = currentClipStamp() ?: return false
         if (stamp == lastClipStamp || lastClipStamp == UNKNOWN_CLIP_STAMP) {
             lastClipStamp = stamp
@@ -327,6 +333,7 @@ class TennaAccessibilityService : AccessibilityService() {
         private const val EVENT_SETTLE_MS = 80L
         private const val FOCUS_SETTLE_MS = 32L
         private const val CAPTURE_COOLDOWN_MS = 250L
+        private const val CLIP_STAMP_POLL_MS = 250L
         private const val UNKNOWN_CLIP_STAMP = -1L
         private const val TAP_DURATION_MS = 50L
         private const val MAX_MIRROR_INPUTS = 16

@@ -273,7 +273,7 @@ object H264AnnexB {
     }
 }
 
-/** Direct-only video connection. Its relay provider is deliberately always null. */
+/** Direct-only video connection. Bluetooth deliberately carries no screen frames. */
 class MirrorVideoClient(
     context: Context,
     settings: Settings,
@@ -317,8 +317,7 @@ class MirrorVideoClient(
                         onAvailability(false)
                     }
                 }
-            },
-            relayPort = { null }
+            }
         )
     }
 

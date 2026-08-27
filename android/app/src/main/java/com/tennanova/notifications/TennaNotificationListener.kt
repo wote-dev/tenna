@@ -45,11 +45,11 @@ import com.tennanova.clipboard.TennaAccessibilityService
 import com.tennanova.core.PairingPayload
 import com.tennanova.core.Settings
 import com.tennanova.net.ConnectionEndpoint
+import com.tennanova.net.ConnectionCoordinator
 import com.tennanova.net.ConnectionTransport
 import com.tennanova.net.DiscoveredEndpoint
-import com.tennanova.net.RelayBridge
-import com.tennanova.net.SocketClient
 import com.tennanova.net.MacDiscovery
+import com.tennanova.net.SocketClient
 import com.tennanova.net.SubnetScanner
 import com.tennanova.mirror.MirrorInputValidator
 import com.tennanova.mirror.MirrorProjectionService
@@ -74,8 +74,7 @@ class TennaNotificationListener : NotificationListenerService() {
 
     private lateinit var settings: Settings
     private lateinit var discovery: MacDiscovery
-    private lateinit var relay: RelayBridge
-    private var socket: SocketClient? = null
+    private var socket: ConnectionCoordinator? = null
     private var authenticated = false
     private var peerSupportsImages = false
     private var peerSupportsFiles = false
@@ -175,9 +174,6 @@ class TennaNotificationListener : NotificationListenerService() {
             // cancels stale address attempts and takes the newly resolved route at once.
             socket?.retryNow()
         }
-        relay = RelayBridge(this) {
-            settings.relayTarget?.let { (host, room) -> RelayBridge.RelayTarget(host, room) }
-        }
         notifier = TransferNotifier(this)
         files = FileTransfers(
             context = this,
@@ -232,7 +228,6 @@ class TennaNotificationListener : NotificationListenerService() {
         Log.i(TAG, "listener connected to the system")
         RuntimeStatusStore.updateConnectionService(true)
         media?.start()
-        if (settings.isPaired) relay.start()
         startSocket()
         if (settings.isPaired) discovery.start()
     }
@@ -244,7 +239,6 @@ class TennaNotificationListener : NotificationListenerService() {
         media?.stop()
         socket?.stop()
         socket = null
-        relay.stop()
         // Without this the service can stay dead until reboot.
         requestRebind(android.content.ComponentName(this, TennaNotificationListener::class.java))
     }
@@ -254,7 +248,6 @@ class TennaNotificationListener : NotificationListenerService() {
         sms.stop()
         media?.stop()
         socket?.stop()
-        relay.stop()
         discovery.stop()
         val connectivity = getSystemService(ConnectivityManager::class.java)
         if (networkCallbackRegistered) runCatching {
@@ -283,18 +276,18 @@ class TennaNotificationListener : NotificationListenerService() {
             RuntimeStatusStore.updateConnection(ConnectionStatus.UNPAIRED)
             return
         }
-        val client = SocketClient(
+        val client = ConnectionCoordinator(
             context = this,
             settings = settings,
             onMessage = ::handleMessage,
             onBinary = ::handleBinary,
-            onEndpointsExhausted = ::probeForMac,
+            onLanExhausted = ::probeForMac,
             discoveredEndpoints = {
                 discoveredEndpoints.map {
                     ConnectionEndpoint(it.host, it.port, isUsb = false, network = it.network)
                 }
             },
-            relayPort = { relay.localPort },
+            onManualBluetoothAttemptChanged = RuntimeStatusStore::updateManualBluetoothAttempt,
             onStateChange = { state ->
                 when (state) {
                     SocketClient.State.CONNECTED -> {
@@ -346,8 +339,7 @@ class TennaNotificationListener : NotificationListenerService() {
                 }
             }
         )
-        // Assigned before starting: start() delivers its first state change synchronously,
-        // and the DISCONNECTED branch reads `socket` back.
+        // Assigned before starting: start() delivers its first state change synchronously.
         socket = client
         client.start()
     }
@@ -360,34 +352,20 @@ class TennaNotificationListener : NotificationListenerService() {
     private fun probeForMac() {
         if (!settings.isPaired) return
         exhaustedRounds++
-        // mDNS answers are multicast, which a router with AP client isolation still
-        // forwards, while the unicast TCP connect they advertise is exactly what it
-        // blocks. Watching the Mac announce itself and still failing to reach it, round
-        // after round, is that signature — and "Mac offline" is a bad description of it,
-        // because the Mac is right there. USB is the way out, so say so.
+        // mDNS may survive an isolated access point even when its advertised unicast
+        // route does not. Bluetooth is the automatic way around that isolation; this
+        // diagnostic remains useful when Bluetooth is disabled or not yet permitted.
         if (discoveredEndpoints.isNotEmpty() && exhaustedRounds >= ISOLATION_HINT_ROUNDS) {
             RuntimeStatusStore.updateConnection(
                 ConnectionStatus.DISCONNECTED,
-                if (settings.relayTarget != null) {
-                    "This network blocks traffic between its own devices, so Tennanova " +
-                        "is connecting over the internet instead."
-                } else {
-                    "Your Mac is on this network but the connection is being blocked — " +
-                        "many routers block device-to-device traffic. Connect the phone " +
-                        "by USB, or use your phone's hotspot."
-                }
+                "This Wi-Fi network blocks device-to-device traffic. Tennanova will use " +
+                    "nearby Bluetooth when allowed, or USB if Bluetooth is unavailable."
             )
         } else if (discoveredEndpoints.isEmpty()) {
             RuntimeStatusStore.updateConnection(
                 ConnectionStatus.DISCONNECTED,
-                if (settings.relayTarget != null) {
-                    "This network is not carrying device-to-device traffic. Tennanova " +
-                        "is reaching your Mac over the internet instead."
-                } else {
-                    "No connection reached the Mac at ${settings.hosts.joinToString(", ")}. " +
-                        "The connection service is running, but the network is not " +
-                        "carrying traffic between your phone and your Mac."
-                }
+                "No local-network route reached the Mac. Nearby Bluetooth is tried at " +
+                    "the same time and USB remains available as a fallback."
             )
         }
         SubnetScanner.scan(this, settings.port) { found ->
@@ -408,12 +386,32 @@ class TennaNotificationListener : NotificationListenerService() {
         ClipboardWriter.reset()
         if (settings.isPaired) {
             discovery.start()
-            relay.start()
         } else {
             discovery.stop()
-            relay.stop()
         }
         startSocket()
+    }
+
+    /** Called after the dashboard changes wireless-first versus USB-first. */
+    fun onConnectionPreferenceChanged() {
+        socket?.preferenceChanged()
+    }
+
+    /** Called by the dashboard to bypass an offline reconnect backoff once. */
+    fun onConnectBluetoothNow(): Boolean {
+        if (!settings.isPaired) return false
+        if (RuntimeStatusStore.state.value.connection in setOf(
+                ConnectionStatus.AUTH_FAILED,
+                ConnectionStatus.PIN_MISMATCH
+            )
+        ) return false
+        val accepted = socket?.connectBluetoothNow() == true
+        if (accepted) {
+            // The previous automatic round may have left a route diagnostic behind. It
+            // no longer describes the foreground Bluetooth scan the user just requested.
+            RuntimeStatusStore.updateConnection(ConnectionStatus.CONNECTING)
+        }
+        return accepted
     }
 
     private fun sendHello() {
@@ -1273,7 +1271,13 @@ class TennaNotificationListener : NotificationListenerService() {
                     RuntimeStatusStore.transfer("Image could not be read", it.message)
                     return
                 }
-                ImageTransfer.prepare(this, descriptor, payload.mime, payload.name) { result ->
+                ImageTransfer.prepare(
+                    this,
+                    descriptor,
+                    payload.mime,
+                    payload.name,
+                    ImageTransfer.targetBytes(socket?.transport ?: ConnectionTransport.NONE)
+                ) { result ->
                     if (job != imageJob.get()) return@prepare
                     result.onFailure {
                         RuntimeStatusStore.transfer("Image could not be sent", it.message)
@@ -1333,18 +1337,6 @@ class TennaNotificationListener : NotificationListenerService() {
         if (reportedUsb != settings.usbPort) {
             settings.usbPort = reportedUsb
             Log.i(TAG, if (reportedUsb != null) "Mac USB tunnel up on $reportedUsb" else "Mac USB tunnel down")
-        }
-
-        // Merged rather than replaced, unlike `hosts`: a Mac whose relay control channel
-        // is momentarily down omits these, and forgetting the relay at that exact moment
-        // would throw away the one route that survives a network like this one.
-        val hadRelay = settings.relayTarget
-        settings.rememberRelay(msg.optString("relayHost").trim(), msg.optString("relayRoom").trim())
-        if (settings.relayTarget != hadRelay) {
-            settings.relayTarget?.let { (host, _) -> Log.i(TAG, "Mac relay available at $host") }
-            // The bridge captures nothing; it reads the target per stream. It only has to
-            // be running, which it is not if the phone paired before the Mac had a relay.
-            if (settings.isPaired) relay.start()
         }
 
         val reported = PairingPayload.hostList(msg.optJSONArray("hosts"))

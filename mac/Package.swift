@@ -6,7 +6,10 @@ import PackageDescription
 // perfectly good signed .app bundle without it.
 let package = Package(
     name: "TennaNova",
-    platforms: [.macOS(.v14)],
+    // The string form, not `.v26`: the enum case does not exist in the PackageDescription
+    // that ships with these Command Line Tools, and the string initialiser is what it is
+    // there for. The SDK itself is 26.2, so the Liquid Glass APIs compile fine.
+    platforms: [.macOS("26.0")],
     targets: [
         .executableTarget(
             name: "TennaNova",

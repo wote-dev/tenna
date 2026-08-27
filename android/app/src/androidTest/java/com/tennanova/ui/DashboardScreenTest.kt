@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -14,6 +15,8 @@ import androidx.test.uiautomator.UiDevice
 import org.junit.Before
 import com.tennanova.clipboard.ClipboardAccessStatus
 import com.tennanova.core.ConnectionStatus
+import com.tennanova.net.ConnectionTransport
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -60,10 +63,68 @@ class DashboardScreenTest {
     @Test fun grantedPermissionsCollapseInsteadOfShoutingForAttention() {
         render(MainUiState(paired = true, host = "mac.local", listenerEnabled = true,
             connection = ConnectionStatus.CONNECTED,
+            bluetoothEnabled = true,
+            bluetoothPermissionGranted = true,
             accessibilityEnabled = true,
             clipboard = ClipboardAccessStatus.READY))
         compose.onNodeWithText("Notifications and clipboard ready").assertDoesNotExist()
         compose.onAllNodesWithText("Enable").assertCountEquals(0)
+    }
+
+    @Test fun offlineBluetoothReadyOffersAnImmediateConnectionAttempt() {
+        var requests = 0
+        render(
+            MainUiState(
+                paired = true,
+                listenerEnabled = true,
+                connectionServiceRunning = true,
+                connection = ConnectionStatus.CONNECTING,
+                bluetoothEnabled = true,
+                bluetoothPermissionGranted = true
+            ),
+            onConnectBluetoothNow = { requests++ }
+        )
+        compose.onNodeWithText("Connect now").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
+    @Test fun manualBluetoothAttemptShowsProgressWithoutAnotherConnectAction() {
+        render(MainUiState(
+            paired = true,
+            listenerEnabled = true,
+            connectionServiceRunning = true,
+            connection = ConnectionStatus.CONNECTING,
+            bluetoothEnabled = true,
+            bluetoothPermissionGranted = true,
+            manualBluetoothAttemptActive = true
+        ))
+        compose.onAllNodesWithText("Connecting now").assertCountEquals(2)
+        compose.onNodeWithText("Connect now").assertDoesNotExist()
+    }
+
+    @Test fun healthyConnectionDoesNotOfferBluetoothOverride() {
+        render(MainUiState(
+            paired = true,
+            listenerEnabled = true,
+            connectionServiceRunning = true,
+            connection = ConnectionStatus.CONNECTED,
+            transport = ConnectionTransport.LAN,
+            bluetoothEnabled = true,
+            bluetoothPermissionGranted = true
+        ))
+        compose.onNodeWithText("Connect now").assertDoesNotExist()
+    }
+
+    @Test fun fatalConnectionDoesNotOfferBluetoothOverride() {
+        render(MainUiState(
+            paired = true,
+            listenerEnabled = true,
+            connectionServiceRunning = true,
+            connection = ConnectionStatus.AUTH_FAILED,
+            bluetoothEnabled = true,
+            bluetoothPermissionGranted = true
+        ))
+        compose.onNodeWithText("Connect now").assertDoesNotExist()
     }
 
     @Test fun deniedClipboardStateShowsGrantAction() {
@@ -90,7 +151,11 @@ class DashboardScreenTest {
         compose.onNodeWithText("Needs attention").performScrollTo().assertIsDisplayed()
     }
 
-    private fun render(state: MainUiState, fontScale: Float = 1f) {
+    private fun render(
+        state: MainUiState,
+        fontScale: Float = 1f,
+        onConnectBluetoothNow: () -> Unit = {}
+    ) {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
@@ -102,7 +167,11 @@ class DashboardScreenTest {
                         onOpenNotificationAccess = {}, onOpenAccessibility = {},
                         onScanQr = {}, onPair = { true }, onUnpair = {},
                         onSetSmsEnabled = {},
-                        onSetCallsEnabled = {}, onGrantCallControl = {}
+                        onSetCallsEnabled = {},
+                        onConnectBluetoothNow = onConnectBluetoothNow,
+                        onGrantCallControl = {},
+                        onStartMirror = {},
+                        onStopMirror = {}
                     )
                 }
             }

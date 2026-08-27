@@ -53,6 +53,14 @@ struct ProtocolTests {
         #expect(hello.capabilities == nil)
     }
 
+    @Test func retiredRelayFieldsAreHarmlesslyIgnored() throws {
+        let data = Wire.utf8(
+            #"{"v":1,"type":"mac.hosts","hosts":["10.0.0.2"],"port":18777,"relayHost":"retired.example","relayRoom":"retired"}"#
+        )
+        let decoded = try Wire.decode(MacHosts.self, from: data)
+        #expect(decoded.hosts == ["10.0.0.2"])
+    }
+
     @Test func imageMetadataRejectsWrongOriginSizeAndHash() {
         let image = ClipImage(origin: "android", seq: 1, mime: "image/png", bytes: 4,
                               sha256: String(repeating: "a", count: 64), name: "a.png")

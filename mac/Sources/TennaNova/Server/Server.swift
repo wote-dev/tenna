@@ -79,7 +79,7 @@ final class Server {
         )
 
         listener.newConnectionHandler = { [weak self] conn in
-            self?.accept(conn)
+            self?.accept(WebSocketFramedConnection(conn))
         }
 
         listener.stateUpdateHandler = { state in
@@ -161,13 +161,18 @@ final class Server {
         return params
     }
 
-    private func accept(_ conn: NWConnection) {
+    /// Bluetooth hands its authenticated encrypted record stream to the same peer layer.
+    func acceptBluetooth(_ connection: FramedConnection) {
+        queue.async { [weak self] in self?.accept(connection) }
+    }
+
+    private func accept(_ connection: FramedConnection) {
         // The handshake starts inside `peer.start()` below, and it is the only thing that
         // needs the private key. A keychain that has locked itself since launch makes that
         // handshake fail before a byte reaches the phone, so this is the moment to check.
         TLSIdentity.ensureUnlocked()
 
-        let peer = PeerSession(connection: conn, queue: queue)
+        let peer = PeerSession(connection: connection, queue: queue)
         let peerID = peer.id
         peers[peerID] = peer
         activityPeerID = peerID

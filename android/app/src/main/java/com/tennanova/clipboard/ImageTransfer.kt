@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.ParcelFileDescriptor
 import com.tennanova.core.Proto
+import com.tennanova.net.ConnectionTransport
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -23,14 +24,16 @@ object ImageTransfer {
         descriptor: ParcelFileDescriptor,
         suggestedMime: String,
         name: String?,
+        maximumBytes: Int = Proto.MAX_IMAGE_BYTES,
         callback: (Result<PreparedImage>) -> Unit
     ) {
         executor.execute {
             callback(runCatching {
+                require(maximumBytes in 1..Proto.MAX_IMAGE_BYTES) { "Invalid image byte limit" }
                 val temp = File.createTempFile("clipboard-source-", ".img", context.cacheDir)
                 try {
                     copyBounded(descriptor, temp)
-                    prepareFile(temp, suggestedMime, sanitizeName(name))
+                    prepareFile(temp, suggestedMime, sanitizeName(name), maximumBytes)
                 } finally {
                     temp.delete()
                 }
@@ -58,7 +61,12 @@ object ImageTransfer {
         }
     }
 
-    private fun prepareFile(file: File, suggestedMime: String, name: String?): PreparedImage {
+    private fun prepareFile(
+        file: File,
+        suggestedMime: String,
+        name: String?,
+        maximumBytes: Int
+    ): PreparedImage {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0 &&
@@ -68,12 +76,12 @@ object ImageTransfer {
         ) { "Unsupported or unsafe image data" }
 
         val actualMime = bounds.outMimeType ?: suggestedMime
-        if (file.length() <= Proto.MAX_IMAGE_BYTES) {
+        if (file.length() <= maximumBytes) {
             val raw = FileInputStream(file).use { it.readBytes() }
             return PreparedImage(raw, actualMime, sha256(raw), name)
         }
 
-        for (edge in intArrayOf(4096, 3072, 2048, 1536, 1024)) {
+        for (edge in intArrayOf(4096, 3072, 2048, 1536, 1024, 768, 512)) {
             val sample = calculateSample(bounds.outWidth, bounds.outHeight, edge)
             val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
                 inSampleSize = sample
@@ -89,7 +97,7 @@ object ImageTransfer {
                         }
                         output.toByteArray()
                     }
-                    if (encoded.size <= Proto.MAX_IMAGE_BYTES) {
+                    if (encoded.size <= maximumBytes) {
                         val mime = if (hasAlpha) "image/png" else "image/jpeg"
                         return PreparedImage(encoded, mime, sha256(encoded), name)
                     }
@@ -100,7 +108,7 @@ object ImageTransfer {
                 bitmap.recycle()
             }
         }
-        error("Image could not be reduced below 25 MB")
+        error("Image could not be reduced below ${maximumBytes / (1024 * 1024)} MB")
     }
 
     private fun calculateSample(width: Int, height: Int, edge: Int): Int {
@@ -129,4 +137,9 @@ object ImageTransfer {
 
     private const val MAX_IMAGE_EDGE = 32_768
     private const val MAX_IMAGE_PIXELS = 100_000_000L
+    internal const val BLUETOOTH_MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+    internal fun targetBytes(transport: ConnectionTransport): Int =
+        if (transport == ConnectionTransport.BLUETOOTH) BLUETOOTH_MAX_IMAGE_BYTES
+        else Proto.MAX_IMAGE_BYTES
 }

@@ -64,8 +64,8 @@ body:
       label: How were the devices connected
       options:
         - Same Wi-Fi (LAN)
+        - Bluetooth
         - USB
-        - Relay
         - Not sure
     validations:
       required: true

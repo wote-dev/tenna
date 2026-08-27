@@ -13,7 +13,7 @@ struct TransfersView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: Tenna.Spacing.xl) {
                 header
 
                 if state.transfers.items.isEmpty {
@@ -24,26 +24,15 @@ struct TransfersView: View {
                     }
 
                     if !state.transfers.finished.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Finished").font(.headline)
-                                Spacer()
-                                Button("Clear") { state.clearFinishedTransfers() }
-                                    .buttonStyle(.plain)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            VStack(spacing: 0) {
-                                ForEach(state.transfers.finished) { transfer in
-                                    TransferRow(transfer: transfer)
-                                    if transfer.id != state.transfers.finished.last?.id {
-                                        Divider()
-                                    }
+                        TennaListCard("Finished",
+                                      actionTitle: "Clear",
+                                      action: state.clearFinishedTransfers) {
+                            ForEach(state.transfers.finished) { transfer in
+                                TransferRow(transfer: transfer)
+                                if transfer.id != state.transfers.finished.last?.id {
+                                    Divider()
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .contentSurface(.card, cornerRadius: 22)
                         }
                     }
                 }
@@ -54,11 +43,10 @@ struct TransfersView: View {
                         + "interrupted by a dropped connection carries on from where it "
                         + "stopped rather than starting again.")
             }
-            .padding(28)
+            .padding(Tenna.Spacing.xl)
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .tennaScrollEdge(.top)
         .navigationTitle("Files")
         .task { state.transfers.markSeen() }
         // A transfer finishing while this pane is open is being read as it lands, so the
@@ -84,7 +72,7 @@ struct TransfersView: View {
                 Label("Send Files", systemImage: "paperplane.fill")
             }
                 .disabled(!state.supportsFileTransfer)
-                .adaptiveGlassButton(prominent: true)
+                .buttonStyle(.glassProminent)
         }
     }
 
@@ -150,9 +138,9 @@ private struct TransferCard: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
-        .padding(18)
+        .padding(Tenna.Spacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentSurface(.card, cornerRadius: 24)
+        .groupedSurface()
     }
 }
 

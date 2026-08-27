@@ -27,15 +27,32 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Bundle the Android SDK's universal platform-tools adb. It is used only to maintain
 # the local USB reverse tunnel; it does not grant the Android app any privileges.
 ADB=""
-for CANDIDATE in \
-  "${ANDROID_SDK_ROOT:-}/platform-tools/adb" \
-  "${ANDROID_HOME:-}/platform-tools/adb" \
-  "$HOME/Library/Android/sdk/platform-tools/adb" \
-  "/opt/homebrew/bin/adb" \
-  "/usr/local/bin/adb"; do
+ADB_VERSION=""
+typeset -a CANDIDATES
+CANDIDATES=(
+  "${ANDROID_SDK_ROOT:-}/platform-tools/adb"
+  "${ANDROID_HOME:-}/platform-tools/adb"
+  "$HOME/Library/Android/sdk/platform-tools/adb"
+  "/opt/homebrew/bin/adb"
+  "/usr/local/bin/adb"
+)
+if (( $+commands[adb] )); then CANDIDATES+=("$commands[adb]"); fi
+
+for CANDIDATE in $CANDIDATES; do
   if [[ -n "$CANDIDATE" && -x "$CANDIDATE" ]]; then
-    ADB="$CANDIDATE"
-    break
+    VERSION="$($CANDIDATE version 2>/dev/null | awk '/Version / { version=$2; sub(/-.*/, "", version); print version; exit }')"
+    [[ "$VERSION" == <->.<->.<-> ]] || continue
+    if [[ -z "$ADB_VERSION" ]]; then
+      ADB="$CANDIDATE"; ADB_VERSION="$VERSION"
+    else
+      typeset -a PARTS BEST
+      PARTS=( ${(s:.:)VERSION} ); BEST=( ${(s:.:)ADB_VERSION} )
+      if (( PARTS[1] > BEST[1] ||
+            (PARTS[1] == BEST[1] && PARTS[2] > BEST[2]) ||
+            (PARTS[1] == BEST[1] && PARTS[2] == BEST[2] && PARTS[3] > BEST[3]) )); then
+        ADB="$CANDIDATE"; ADB_VERSION="$VERSION"
+      fi
+    fi
   fi
 done
 
@@ -43,9 +60,13 @@ if [[ -n "$ADB" ]]; then
   mkdir -p "$APP/Contents/Resources/platform-tools"
   cp "$ADB" "$APP/Contents/Resources/platform-tools/adb"
   chmod 755 "$APP/Contents/Resources/platform-tools/adb"
-  echo "==> bundled adb from $ADB"
+  echo "==> bundled adb $ADB_VERSION from $ADB"
 else
-  echo "warning: adb was not found; this build will use LAN only"
+  if [[ "$CONFIG" == "release" ]]; then
+    echo "release build requires a bundled adb" >&2
+    exit 1
+  fi
+  echo "warning: adb was not found; this debug build will use wireless transports only"
 fi
 
 echo "==> signing (ad-hoc)"

@@ -79,7 +79,7 @@ struct Transfer: Identifiable, Equatable {
 /// the receiver.
 ///
 /// The window exists because nothing else bounds a send. `NWConnection` will accept every
-/// chunk of a 2 GiB file into its own queue and hold them all in memory, and the relay
+/// chunk of a 2 GiB file into its own queue and hold them all in memory, and Bluetooth
 /// path re-chunks each one into sixty-four smaller frames on the way out. `file.ack` is
 /// what returns credit.
 struct ChunkWindow: Equatable {

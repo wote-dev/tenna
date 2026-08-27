@@ -33,7 +33,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     // MARK: - Persistence
 
-    /// Alongside `relayHost` and friends: a preference small enough that UserDefaults is
+    /// A preference small enough that UserDefaults is
     /// the whole story, and one a user may reasonably want to set before first launch.
     ///
     ///     defaults write com.tennanova.mac appearance light
@@ -57,14 +57,27 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-/// The app only has one preference today, but giving it the native Settings home keeps the
-/// device dashboard about the device and earns the standard Command-comma entry point.
+/// Native appearance and login-item controls, shared by the installed app bundle.
 struct AppearanceSettingsView: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
         @Bindable var state = state
         VStack(alignment: .leading, spacing: 18) {
+            PageHeader(title: "General",
+                       subtitle: "Keep nearby phone sync ready after you sign in.",
+                       symbol: "gearshape")
+
+            Toggle("Launch Tennanova at login", isOn: Binding(
+                get: { state.launchAtLogin },
+                set: { state.setLaunchAtLogin($0) }
+            ))
+            if state.loginItemRequiresApproval {
+                Caption("macOS needs approval in System Settings → General → Login Items.")
+            }
+
+            Divider()
+
             PageHeader(title: "Appearance",
                        subtitle: "Choose how Tennanova looks on this Mac.",
                        symbol: "circle.lefthalf.filled")
@@ -81,9 +94,8 @@ struct AppearanceSettingsView: View {
             Caption("System follows the appearance selected in macOS. The menu bar window "
                     + "and the main window always use the same choice.")
         }
-        .padding(24)
+        .padding(Tenna.Spacing.xl)
         .frame(width: 440)
-        .background(TennaBackdrop())
     }
 
     private func symbol(for appearance: AppAppearance) -> String {

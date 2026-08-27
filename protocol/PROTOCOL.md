@@ -6,18 +6,18 @@ Both implementations must be changed together when this file changes.
 ## Transport
 
 - **Mac is the server**, Android is the client. The phone roams; the Mac doesn't.
-- One primary **TLS 1.2+ WebSocket** connection carries control traffic. A mirror session adds
-  one auxiliary pinned-TLS WebSocket for H.264 video; it never replaces the primary connection.
+- One primary framed session carries control traffic: either a **TLS 1.2+ WebSocket** on
+  LAN/USB or the authenticated encrypted Bluetooth stream described below. A mirror session
+  adds one auxiliary pinned-TLS WebSocket for H.264 video; it never replaces the primary.
 - **Text frames** = UTF-8 JSON control messages (below).
 - **Binary frames** = content-addressed PNG assets or clipboard-image bytes, preceded by
   the matching `icon.data` or `clip.image` text header.
 - Mirror video binary frames exist only on the auxiliary socket and are self-describing with the
   `TNMV` header below, so they cannot block notifications, calls, clipboard or files.
-- WebSocket ping/pong provides keepalive. The Android client pings every 20s and reconnects
+- Ping/pong records provide keepalive. The Android client pings every 20s and reconnects
   with bounded single-flight backoff when the connection fails.
-- When the QR advertises `usbPort`, Android first connects to `127.0.0.1:usbPort`. The Mac
-  app maintains the corresponding local `adb reverse` tunnel. A failed USB endpoint falls
-  through to the LAN endpoints before reconnect backoff begins.
+- When the QR advertises `usbPort`, Android can connect to `127.0.0.1:usbPort`. The Mac app
+  maintains the corresponding local `adb reverse` tunnel.
 - The Mac reports **every** address it answers on, and Android walks the whole list. One
   address is not enough: on a hotspot the Mac's useful address is on the tether or
   `bridge` interface, and neither side can tell in advance which network is live. Connect
@@ -26,22 +26,16 @@ Both implementations must be changed together when this file changes.
   found it. Remembered literal addresses fall back to the `Network` whose own subnet
   contains the target, and stay unbound when no network matches. Without this, a local-only
   Wi-Fi is unreachable whenever Android keeps cellular or a VPN as the default route.
-- When every direct route fails, the session falls back to the **relay** (`relay/`). Public
-  and corporate Wi-Fi routinely run AP client isolation, which drops every packet between
-  two clients of the same network; no LAN transport can survive that, because the block is
-  enforced in the access point. Both devices instead dial out to a relay over `wss` on 443
-  and it forwards bytes between them.
-
-  The relay is a byte pipe and nothing more. It carries **this same TLS 1.2+ WebSocket
-  session**, negotiated end to end through the pipe and still pinned to the Mac's public
-  key, so the relay sees only ciphertext and cannot read, forge or authenticate a session.
-  Neither side's protocol code knows the relay exists: each runs a local loopback pump, and
-  the Mac's pumped stream terminates on its own ordinary listener.
-
-  It is always tried **last**, after USB and every LAN address, so a Mac on the same desk
-  is never reached by way of a server on another continent. Connect timeout is 20s, against
-  3s for LAN and 1s for USB, because the phone must wait for the relay to hand the stream
-  to the Mac.
+- Android starts LAN and filtered BLE discovery concurrently. LAN claims immediately;
+  Bluetooth waits 350 ms for an already-opening LAN route, then claims. USB starts after
+  four seconds. With **Prefer USB**, USB gets a one-second head start before both wireless
+  families launch. The first ready carrier wins and cancels every losing attempt.
+- While offline, Android's **Connect now** action cancels the current retry/backoff and makes
+  one low-latency Bluetooth-only attempt. That attempt claims immediately instead of waiting
+  for the LAN grace period. Failure resumes the ordinary election without changing the saved
+  transport preference; an authenticated LAN or USB session is never displaced.
+- Public Wi-Fi AP isolation is bypassed locally with Bluetooth; neither app connects to a
+  hosted service or emits internet DNS traffic.
 
 ## Discovery
 
@@ -53,6 +47,10 @@ Both implementations must be changed together when this file changes.
 - The pairing QR embeds literal `host:port` addresses so pairing still works where mDNS is blocked.
 - Discovery can relocate only the disconnected LAN endpoint after DHCP changes. The optional
   USB loopback endpoint remains independent.
+- Mac advertises BLE service `7A6E4E4F-5641-4C41-4E2D-42544C453031`. Read-only characteristic
+  `7A6E4E4F-5641-4C41-4E2D-4D4554413031` contains protocol byte `1`, a big-endian dynamic
+  L2CAP PSM, and the raw 32-byte pinned SPKI hash. Android scans only for this service and
+  refuses a characteristic whose SPKI differs from the pairing pin.
 - **The phone's own tether interface has no Android `Network` object**, so even all-network
   NSD cannot browse it. When every known address has failed without a single connection,
   Android probes
@@ -69,15 +67,8 @@ Both implementations must be changed together when this file changes.
    > not an error return) on EC keys on macOS 27. Verified. Use RSA.
 2. The Mac displays a QR containing:
    ```json
-   {"v":1,"host":"192.168.1.42","hosts":["192.168.1.42","192.168.43.37"],"port":18777,"usbPort":18777,"spki":"<base64 SHA-256 of server public key>","token":"<32-byte base64 one-time pairing token>","relayHost":"tennanova-relay.fly.dev","relayRoom":"<base64url sha256 of the Mac's relay secret>"}
+   {"v":1,"host":"192.168.1.42","hosts":["192.168.1.42","192.168.43.37"],"port":18777,"usbPort":18777,"spki":"<base64 SHA-256 of server public key>","token":"<32-byte base64 one-time pairing token>"}
    ```
-   `relayHost` and `relayRoom` are optional and additive within protocol v1. They name the
-   Mac's relay and the room to ask for; `relayRoom` is `base64url(sha256(relaySecret))`, so
-   the phone can join the room but never host it. Both appear only while the Mac's own
-   relay control channel is up. A room id is not a credential: knowing one buys a TCP pipe
-   to the Mac's listener, exactly the exposure of sharing its LAN, and the pinned
-   certificate and pairing token still guard the session.
-
    `usbPort` and `hosts` are optional and additive within protocol v1. `usbPort` advertises
    the Android loopback port only; `host` and `port` always remain a LAN endpoint. `hosts`
    lists every address the Mac answers on, best first, and always repeats `host` as its
@@ -87,6 +78,29 @@ Both implementations must be changed together when this file changes.
    `.waiting`, not `.failed`, on pin mismatch — treat it as fatal explicitly or it retries forever.)
 4. Android sends `hello` carrying the one-time `token`. The Mac replies `hello.ack` with a
    long-lived `deviceToken` used for all later reconnects. The pairing token is then discarded.
+
+### Bluetooth authentication and framing
+
+The phone opens an insecure OS-level LE L2CAP channel; all authentication and encryption is
+application-layer and uses the existing 32-byte pairing token (kind `1`) or device token
+(kind `2`). The handshake has a ten-second deadline:
+
+1. Android sends ASCII `TNBT`, version byte `1`, credential-kind byte, a 32-byte random client
+   nonce, then `HMAC-SHA256(credential, "tennanova-bt-client-v1" || clientNonce || spki)`.
+2. Mac verifies in constant time and returns a 32-byte server nonce plus
+   `HMAC-SHA256(credential, "tennanova-bt-server-v1" || clientNonce || serverNonce || spki)`.
+3. Both derive 64 bytes with HKDF-SHA256 using salt `clientNonce || serverNonce` and info
+   `tennanova-bt-v1`. The first 32 bytes encrypt Android→Mac; the second encrypt Mac→Android.
+
+Each record is a 32-bit big-endian ciphertext length followed by AES-256-GCM ciphertext and
+16-byte tag. Plaintext begins with kind `1` text, `2` binary, `3` ping or `4` pong. The 12-byte
+nonce is direction tag `CLNT`/`SRVR` plus a monotonically increasing 64-bit sequence. AAD is
+`TNBT || version || direction || sequence || ciphertextLength`. Sequences advance only after
+successful authentication, so tampering, replay and truncation are rejected. Frames use the
+existing 25 MiB payload ceiling. Clipboard images are optimized toward 4 MiB when Bluetooth is
+the active carrier; the 25 MiB validation ceiling remains for compatibility. Ping is sent every
+20 seconds; 60 seconds without incoming bytes closes the session. Progress within a large record
+counts as activity, so a slow image does not trip the keepalive while it is still arriving.
 
 ## Message envelope
 
@@ -113,14 +127,14 @@ rather than guessing.
 // Mac -> Android
 {"v":1,"type":"hello.ack","ok":true,"deviceToken":"<issued on first pair>",
  "macName":"Daniel's MacBook","hosts":["192.168.1.42","192.168.43.37"],"port":18777,
- "usbPort":18777,"relayHost":"tennanova-relay.fly.dev","relayRoom":"<base64url sha256 of the Mac's relay secret>",
+ "usbPort":18777,
  "capabilities":["clip.image.v1","mirror.video.v1","mirror.control.v1","media.control.v1"]}
 
 // Mac -> Android, the address list changed mid-session (it joined a hotspot, say),
 // or the USB tunnel came up or went away.
 // Optional and ignorable: a phone that skips it simply keeps the hello.ack list.
 {"v":1,"type":"mac.hosts","hosts":["192.168.1.42","192.168.43.37"],"port":18777,
- "usbPort":18777,"relayHost":"tennanova-relay.fly.dev","relayRoom":"<base64url sha256 of the Mac's relay secret>"}
+ "usbPort":18777}
 
 // Mac -> Android, refusal (bad token, version mismatch)
 {"v":1,"type":"hello.nack","reason":"bad_token|version_mismatch"}
@@ -129,7 +143,7 @@ rather than guessing.
 {"v":1,"type":"device.state","battery":74,"charging":true,"dnd":false,"transport":"usb"}
 ```
 
-`transport` is `lan`, `usb` or `relay`, and is additive within v1. Screen mirroring is offered
+`transport` is `lan`, `bluetooth` or `usb`, and is additive within v1. Screen mirroring is offered
 only when both mirror capabilities are present and the current route is `lan` or `usb`.
 
 `usbPort` is authoritative in exactly the same way `hosts` is: present means the `adb reverse`
@@ -139,15 +153,9 @@ pairing: a phone is plugged in once it is already paired. A QR-only `usbPort` me
 paired while unplugged can never learn the USB endpoint, which on a network with AP client
 isolation leaves it with no route to the Mac at all.
 
-That still leaves the case where the phone cannot establish any session to be told. So when the
-phone has no known `usbPort`, it appends `127.0.0.1:port` to its candidate list as the **last**
-entry, after every real address has failed. That costs one 1s timeout only in the situation
-where nothing else works.
-
-`relayHost` and `relayRoom` travel on the wire for the same reason as `usbPort`, but are
-**merged, not replaced**: they are absent whenever the Mac's relay control channel is
-momentarily down, and forgetting the relay at that exact moment would strip a phone of the
-one route that survives a network which carries nothing between its own clients.
+When the phone has no known `usbPort`, the USB family still probes `127.0.0.1:port`; that covers
+a tunnel established after the last successful session. Wireless-first delays that probe for
+four seconds, while Prefer USB launches it immediately.
 
 `hosts` is the Mac's complete account of where it can be reached, so the phone **replaces**
 its list with it rather than merging — that is what stops dead addresses accumulating as
@@ -524,8 +532,8 @@ dispatch, and reports every result. Pointer events in the Mac window's letterbox
 
 ### Auxiliary video socket
 
-The auxiliary WebSocket uses the same pinned certificate and direct endpoint selection, with the
-relay provider disabled. It authenticates before any video data:
+The auxiliary WebSocket uses the same pinned certificate and LAN/USB endpoint selection. It
+authenticates before any video data:
 
 ```jsonc
 // Android -> Mac
@@ -563,7 +571,7 @@ Rotation reuses the existing `MediaProjection`, replaces/resizes its virtual-dis
 reconfigures the encoder, and increments `generation`; the Mac flushes old-generation frames.
 Capture stops on user stop, window close, projection revocation, phone lock, unpair, or ten seconds
 without a direct video route. Secure/DRM windows may be blank. There is no audio, keyboard input,
-multi-touch, relay video, remote unlock, recording or screen-off capture.
+multi-touch, Bluetooth video, remote unlock, recording or screen-off capture.
 
 Android Accessibility gesture injection is optional and occurs only within an active,
 user-approved mirror session. Tennanova continues to set `canRetrieveWindowContent=false` and
@@ -603,9 +611,8 @@ message, and a sender whose peer lacks it says so rather than queueing bytes nob
 ```
 
 **Chunks are 262144 bytes** (the last one is short). A whole-file frame was not an option and
-the size is not arbitrary: the relay re-chunks everything at 32 KiB with 2 MiB of backpressure
-on the phone and 64 KiB on the Mac, and OkHttp closes a socket whose outbound queue passes
-16 MiB. 256 KiB also means a 14 MB video moves the progress bar 55 times instead of once.
+the size is bounded for Bluetooth backpressure and stays below OkHttp's outbound queue limit.
+256 KiB also means a 14 MB video moves the progress bar 55 times instead of once.
 
 **A `file.chunk` header and its binary frame are one indivisible pair**, exactly as
 `icon.data` and `clip.image` already are. Both senders guarantee it — the Mac queues both

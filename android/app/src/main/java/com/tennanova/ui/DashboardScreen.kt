@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -75,6 +76,7 @@ import com.tennanova.clipboard.ClipboardAccessStatus
 import com.tennanova.core.CallAccessStatus
 import com.tennanova.core.SmsAccessStatus
 import com.tennanova.core.ConnectionStatus
+import com.tennanova.core.ConnectionPreference
 import com.tennanova.files.TransferDirection
 import com.tennanova.files.TransferItem
 import com.tennanova.files.TransferState
@@ -92,6 +94,9 @@ internal fun DashboardScreen(
     onUnpair: () -> Unit,
     onSetSmsEnabled: (Boolean) -> Unit,
     onSetCallsEnabled: (Boolean) -> Unit,
+    onSetPreferUsb: (Boolean) -> Unit = {},
+    onEnableBluetooth: () -> Unit = {},
+    onConnectBluetoothNow: () -> Unit = {},
     onGrantCallControl: () -> Unit,
     onStartMirror: () -> Unit,
     onStopMirror: () -> Unit,
@@ -131,6 +136,25 @@ internal fun DashboardScreen(
                     PairingCard(onScanQr) { showManualPair = true }
                 } else {
                     PairedRow(state) { showUnpair = true }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle("Connection")
+                        BluetoothStatusRow(
+                            state,
+                            onEnable = onEnableBluetooth,
+                            onConnectNow = onConnectBluetoothNow
+                        )
+                        FeatureToggleRow(
+                            icon = Icons.Outlined.Devices,
+                            title = "Prefer USB",
+                            status = if (state.connectionPreference == ConnectionPreference.USB_FIRST)
+                                "Cable first" else "Wireless first",
+                            detail = if (state.connectionPreference == ConnectionPreference.USB_FIRST)
+                                "Try the cable for one second, then launch Wi-Fi and Bluetooth."
+                            else "Wi-Fi and Bluetooth race first; USB starts after four seconds.",
+                            checked = state.connectionPreference == ConnectionPreference.USB_FIRST,
+                            onCheckedChange = onSetPreferUsb
+                        )
+                    }
                 }
 
                 if (!everythingGranted) {
@@ -266,7 +290,7 @@ private fun MirrorCard(
             "Your Mac can view and control this screen. Locking the phone stops sharing."
         else "Your Mac can view this screen. Enable Accessibility for touch controls."
         MirrorPhase.ERROR -> when (state.mirror.reason) {
-            "not_local" -> "Mirroring works over local Wi-Fi or USB, not the internet relay."
+            "not_local" -> "Mirroring works over local Wi-Fi or USB, not Bluetooth."
             "permission_denied" -> "Screen-sharing approval was not granted."
             else -> "The mirror session could not be started. Try again."
         }
@@ -401,15 +425,10 @@ internal fun connectionCopy(state: MainUiState): Pair<String, String> {
             "Waiting for Android to start the Tennanova connection service."
     }
     return when (state.connection) {
-        // A relayed session works, but it leans on a server and it is slower than the
-        // same two devices on one Wi-Fi. Saying "Connected" flat would hide the reason
-        // sync feels different here, and hide that a blocked network is being worked
-        // around rather than fixed.
         ConnectionStatus.CONNECTED -> when (state.transport) {
-            ConnectionTransport.RELAY ->
-                "Connected over the internet" to
-                    "This network blocks device-to-device traffic, so Tennanova is " +
-                        "relaying through your Mac's relay server."
+            ConnectionTransport.BLUETOOTH ->
+                "Connected over Bluetooth" to
+                    "Nearby sync stays direct even when public Wi-Fi isolates devices."
             ConnectionTransport.USB ->
                 "Connected by USB" to "Your phone and Mac are in sync over the cable."
             else ->
@@ -418,9 +437,9 @@ internal fun connectionCopy(state: MainUiState): Pair<String, String> {
         ConnectionStatus.CONNECTING,
         ConnectionStatus.AUTHENTICATING,
         ConnectionStatus.DISCONNECTED -> if (state.pairingConfirmed) {
-            "Reconnecting…" to "Searching every shared network for your paired Mac."
+            "Reconnecting…" to "Searching nearby Wi-Fi, Bluetooth, and USB for your paired Mac."
         } else {
-            "Finishing pairing…" to "Searching every shared network for your Mac."
+            "Finishing pairing…" to "Searching nearby Wi-Fi, Bluetooth, and USB for your Mac."
         }
         ConnectionStatus.PIN_MISMATCH ->
             "Mac identity changed" to "Re-pair before syncing again."
@@ -428,6 +447,80 @@ internal fun connectionCopy(state: MainUiState): Pair<String, String> {
             "Pairing rejected" to "Scan a fresh code from the Mac."
         ConnectionStatus.UNPAIRED ->
             "Pair your Mac" to "Connect once to sync notifications, text and images."
+    }
+}
+
+@Composable
+private fun BluetoothStatusRow(
+    state: MainUiState,
+    onEnable: () -> Unit,
+    onConnectNow: () -> Unit
+) {
+    val status: String
+    val detail: String
+    when {
+        !state.bluetoothSupported -> {
+            status = "Unavailable"
+            detail = "This phone does not expose Bluetooth LE L2CAP. LAN and USB still work."
+        }
+        !state.bluetoothPermissionGranted -> {
+            status = "Nearby Devices access needed"
+            detail = "Allow Bluetooth so isolated public Wi-Fi never forces a cable."
+        }
+        !state.bluetoothEnabled -> {
+            status = "Bluetooth is off"
+            detail = "Turn Bluetooth on for cable-free sync when Wi-Fi blocks devices."
+        }
+        state.manualBluetoothAttemptActive -> {
+            status = "Connecting now"
+            detail = "Scanning nearby for your paired Mac over Bluetooth."
+        }
+        state.connection == ConnectionStatus.CONNECTED &&
+            state.transport == ConnectionTransport.BLUETOOTH -> {
+            status = "Connected"
+            detail = "Tennanova is connected directly over Bluetooth."
+        }
+        else -> {
+            status = "Ready"
+            detail = "Tennanova can connect directly around isolated public Wi-Fi."
+        }
+    }
+    val needsEnable = state.bluetoothSupported &&
+        (!state.bluetoothPermissionGranted || !state.bluetoothEnabled)
+    val canConnectNow = state.bluetoothSupported &&
+        state.bluetoothPermissionGranted &&
+        state.bluetoothEnabled &&
+        state.paired &&
+        state.connectionServiceRunning &&
+        state.transport == ConnectionTransport.NONE &&
+        state.connection in setOf(ConnectionStatus.DISCONNECTED, ConnectionStatus.CONNECTING)
+    val actionLabel = when {
+        needsEnable -> "Enable"
+        state.manualBluetoothAttemptActive -> "Connecting now"
+        canConnectNow -> "Connect now"
+        else -> null
+    }
+    GlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        tone = GlassTone.Flat,
+        shape = MaterialTheme.shapes.medium,
+        cornerRadius = 16.dp
+    ) {
+        ListItem(
+            headlineContent = { Text("Bluetooth fallback", fontWeight = FontWeight.Medium) },
+            overlineContent = { Text(status) },
+            supportingContent = { Text(detail) },
+            leadingContent = { Icon(Icons.Outlined.Bluetooth, contentDescription = null) },
+            trailingContent = {
+                if (actionLabel != null) {
+                    TextButton(
+                        onClick = if (needsEnable) onEnable else onConnectNow,
+                        enabled = !state.manualBluetoothAttemptActive
+                    ) { Text(actionLabel) }
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
     }
 }
 

@@ -67,19 +67,17 @@ class OnboardingTest {
         )
     }
 
-    @Test fun aRelayedSessionSaysSoRatherThanJustConnected() {
-        // "Connected" alone would hide both that a blocked network is being worked
-        // around and why sync feels slower than on a shared Wi-Fi.
+    @Test fun aBluetoothSessionSaysSoRatherThanJustConnected() {
         val (title, detail) = connectionCopy(MainUiState(
             paired = true,
             listenerEnabled = true,
             connectionServiceRunning = true,
             pairingConfirmed = true,
             connection = ConnectionStatus.CONNECTED,
-            transport = ConnectionTransport.RELAY
+            transport = ConnectionTransport.BLUETOOTH
         ))
-        assertEquals("Connected over the internet", title)
-        assertTrue(detail.contains("relaying"))
+        assertEquals("Connected over Bluetooth", title)
+        assertTrue(detail.contains("public Wi-Fi"))
     }
 
     @Test fun aDirectSessionIsStillJustConnected() {

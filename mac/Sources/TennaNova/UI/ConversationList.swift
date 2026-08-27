@@ -1,13 +1,15 @@
 import SwiftUI
 import AppKit
 
-/// Which of the two lists the sidebar is showing.
+/// Which of the two inboxes a thread belongs to.
 ///
-/// A tab and not a second section, because the two do not compete for the same attention:
-/// messages are read and answered, notifications are glanced at. Stacked in one scroller
-/// they still share a scrollbar, and a day of deliveries, backups and promotions still
-/// pushes the conversations off the bottom of it. One at a time is the only arrangement
-/// where the messages list is the whole list.
+/// This used to drive a segmented switch pinned above the list, with the unread counts
+/// written into the segment labels — "Messages (21)". A full-width pill wearing its own
+/// parentheses is not something macOS puts in a sidebar, and it made the two lists
+/// mutually exclusive: a notification could not be glanced at without hiding the
+/// conversations. They are two collapsible sections now, the way Mail arranges mailboxes,
+/// so the reason the split exists — a day of deliveries pushing conversations off the
+/// bottom — is answered by collapsing Notifications rather than by hiding Messages.
 enum InboxTab: Hashable, CaseIterable {
     case messages
     case notifications
@@ -64,11 +66,12 @@ struct ConversationList: View {
     @Binding var selection: SidebarItem?
     let searchRequest: Int
     let compose: () -> Void
-    @State private var tab: InboxTab = .messages
+    @State private var showMessages = true
+    @State private var showNotifications = true
     @State private var searchText = ""
     @FocusState private var searchFocused: Bool
 
-    private var rows: [ConversationThread] {
+    private func rows(_ tab: InboxTab) -> [ConversationThread] {
         InboxFilter.apply(tab: tab,
                           messages: state.history.conversations,
                           notifications: state.history.alerts,
@@ -78,127 +81,82 @@ struct ConversationList: View {
     var body: some View {
         List(selection: $selection) {
             Section {
-                deviceRow
-                    .tag(SidebarItem.device)
-                    .listRowBackground(selection == .device ? Tenna.selectionFill : .clear)
-                callsRow
-                    .tag(SidebarItem.calls)
-                    .listRowBackground(selection == .calls ? Tenna.selectionFill : .clear)
-                mediaRow
-                    .tag(SidebarItem.media)
-                    .listRowBackground(selection == .media ? Tenna.selectionFill : .clear)
-                filesRow
-                    .tag(SidebarItem.files)
-                    .listRowBackground(selection == .files ? Tenna.selectionFill : .clear)
+                deviceRow.tag(SidebarItem.device)
+                callsRow.tag(SidebarItem.calls)
+                mediaRow.tag(SidebarItem.media)
+                filesRow.tag(SidebarItem.files)
             }
 
-            Section {
-                tabs
-
-                if rows.isEmpty {
-                    sidebarEmpty
-                } else {
-                    ForEach(rows) { thread in
-                        ConversationRow(thread: thread)
-                            .tag(SidebarItem.thread(thread.id))
-                            .listRowBackground(selection == .thread(thread.id)
-                                               ? Tenna.selectionFill : .clear)
-                    }
-                }
+            if rows(.messages).isEmpty && rows(.notifications).isEmpty {
+                Section { sidebarEmpty }
+            } else {
+                inbox(.messages, isExpanded: $showMessages,
+                      unread: state.history.conversationUnread)
+                inbox(.notifications, isExpanded: $showNotifications,
+                      unread: state.history.alertUnread)
             }
         }
         .listStyle(.sidebar)
         .navigationTitle("Tennanova")
-        .searchable(text: $searchText,
-                    placement: .sidebar,
-                    prompt: "Search \(tab.title.lowercased())")
-        .tennaSearchFocused($searchFocused)
-        // The sidebar's own material would otherwise sit opaquely on top of the window's
-        // gradient; hidden, the List draws only its rows and the gradient shows through.
-        .scrollContentBackground(.hidden)
-        .tint(Tenna.accent.opacity(0.82))
-        // Selecting a thread from a Mac notification, or starting a new text, can land on
-        // a conversation the other tab holds. Following it keeps the sidebar from showing
-        // no selection at all while the detail pane shows a thread.
+        .searchable(text: $searchText, placement: .sidebar, prompt: "Search inbox")
+        .searchFocused($searchFocused)
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    compose()
+                } label: {
+                    Label("New Message", systemImage: "square.and.pencil")
+                }
+                .disabled(!state.supportsSms)
+                .help("Text someone new")
+            }
+        }
+        // Selecting a thread from a Mac notification, or starting a new text, can land in
+        // a collapsed section. Opening it keeps the sidebar from showing no selection at
+        // all while the detail pane shows a thread.
         .onChange(of: selection) { _, new in
             guard case .thread(let key) = new,
                   let thread = state.history.log[key] else { return }
-            tab = thread.isChat ? .messages : .notifications
+            if thread.isChat { showMessages = true } else { showNotifications = true }
         }
         .onChange(of: searchRequest) { _, _ in focusSearch() }
     }
 
-    /// The two-way switch, and the compose button that belongs to one side of it.
+    /// One collapsible inbox. The unread count is a `.badge` on the header, which is where
+    /// macOS puts a section's count and how it stays visible while the section is shut.
     ///
-    /// `selectionDisabled` matters: without it the row holding the switch is itself a
-    /// selectable sidebar item, and clicking the switch clears whichever conversation was
-    /// open behind it.
-    private var tabs: some View {
-        VStack(spacing: 8) {
-            Picker("Inbox", selection: $tab) {
-                ForEach(InboxTab.allCases, id: \.self) { item in
-                    Text(label(for: item)).tag(item)
+    /// An empty section is omitted rather than shown empty: a lone "Notifications" header
+    /// with nothing under it reads as something broken, not as good news.
+    @ViewBuilder
+    private func inbox(_ tab: InboxTab,
+                       isExpanded: Binding<Bool>,
+                       unread: Int) -> some View {
+        let threads = rows(tab)
+        if !threads.isEmpty {
+            Section(isExpanded: isExpanded) {
+                ForEach(threads) { thread in
+                    ConversationRow(thread: thread)
+                        .tag(SidebarItem.thread(thread.id))
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            if tab == .messages {
-                Button {
-                    compose()
-                } label: {
-                    Label("New message", systemImage: "square.and.pencil")
-                        .frame(maxWidth: .infinity)
-                }
-                .adaptiveGlassButton(prominent: true)
-                .disabled(!state.supportsSms)
-                .help("Text someone new")
-                .accessibilityLabel("New text message")
+            } header: {
+                Text(tab.title)
+                    .badge(unread)
             }
         }
-        .padding(.vertical, 6)
-        .selectionDisabled()
-    }
-
-    /// The count rides in the segment's own label. A segmented control has no room for a
-    /// badge view, and a tab whose unread count is only visible once you switch to it is
-    /// not doing the one job a tab has.
-    private func label(for item: InboxTab) -> String {
-        let unread = item == .messages
-            ? state.history.conversationUnread
-            : state.history.alertUnread
-        return unread > 0 ? "\(item.title) (\(unread > 99 ? "99+" : "\(unread)"))"
-                          : item.title
     }
 
     private var emptyMessage: String {
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "No \(tab.title.lowercased()) match “\(searchText)”."
+            return "Nothing matches “\(searchText)”."
         }
         guard state.status.isConnected else {
             return "Connect your phone to start mirroring what it shows you."
         }
-        return tab == .messages
-            ? "Texts and chats from your phone will appear here."
-            : "Everything else your phone shows you — deliveries, backups, app alerts — "
-              + "will appear here."
+        return "Texts, chats and everything else your phone shows you — deliveries, "
+             + "backups, app alerts — will appear here."
     }
 
-    private func focusSearch() {
-        if #available(macOS 15.0, *) {
-            searchFocused = true
-        } else {
-            // `searchFocused` arrived after our macOS 14 deployment target. The
-            // searchable modifier still installs an NSSearchField there, so focus that
-            // native control directly for the same Command-F behaviour.
-            DispatchQueue.main.async {
-                guard let window = NSApp.keyWindow,
-                      let search = window.contentView?.firstDescendant(of: NSSearchField.self)
-                else { return }
-                window.makeFirstResponder(search)
-            }
-        }
-    }
+    private func focusSearch() { searchFocused = true }
 
     private var sidebarEmpty: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -214,27 +172,28 @@ struct ConversationList: View {
         .selectionDisabled()
     }
 
-    /// The way in to the Calls pane, and the only place a ringing phone shows in the
-    /// sidebar — the banner, the menu bar and the Notification Center card do the shouting.
+    /// The way in to the Files pane.
+    ///
+    /// These four pinned rows used to be two-line: a title over a `.caption` subtitle,
+    /// behind a 34pt tinted icon chip. Four of those stacked under a search field is what
+    /// a web app's navigation looks like. A Mac sidebar row is a bare symbol and one line,
+    /// with its state carried by whatever sits on the right — a badge, a battery glyph, a
+    /// pulsing symbol. The subtitle is not lost; it is the row's tooltip.
     private var filesRow: some View {
         let moving = state.transfers.running.count
-        return HStack(spacing: 10) {
-            SurfaceIcon(symbol: moving > 0 ? "arrow.up.arrow.down.circle.fill" : "folder.fill",
-                        tint: moving > 0 ? Tenna.accent : .secondary,
-                        size: 34)
-                .symbolEffect(.pulse, isActive: moving > 0)
-            VStack(alignment: .leading, spacing: 1) {
+        return Label {
+            HStack(spacing: Tenna.Spacing.s) {
                 Text("Files")
-                Text(filesSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if state.transfers.unseen > 0 {
+                    UnreadBadge(count: state.transfers.unseen)
+                }
             }
-            Spacer(minLength: 0)
-            if state.transfers.unseen > 0 {
-                UnreadBadge(count: state.transfers.unseen)
-            }
+        } icon: {
+            Image(systemName: moving > 0 ? "arrow.up.arrow.down.circle.fill" : "folder")
+                .symbolEffect(.pulse, isActive: moving > 0)
         }
+        .help(filesSubtitle)
     }
 
     private var filesSubtitle: String {
@@ -246,24 +205,19 @@ struct ConversationList: View {
     }
 
     private var callsRow: some View {
-        HStack(spacing: 10) {
-            SurfaceIcon(symbol: state.calls.isRinging
-                        ? "phone.badge.waveform.fill" : "phone.fill",
-                        tint: state.calls.isRinging ? Tenna.accent : .secondary,
-                        size: 34)
-                .symbolEffect(.pulse, isActive: state.calls.isRinging)
-            VStack(alignment: .leading, spacing: 1) {
+        Label {
+            HStack(spacing: Tenna.Spacing.s) {
                 Text("Calls")
-                Text(callsSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if state.calls.missedCount > 0 {
+                    UnreadBadge(count: state.calls.missedCount)
+                }
             }
-            Spacer(minLength: 0)
-            if state.calls.missedCount > 0 {
-                UnreadBadge(count: state.calls.missedCount)
-            }
+        } icon: {
+            Image(systemName: state.calls.isRinging ? "phone.badge.waveform.fill" : "phone")
+                .symbolEffect(.pulse, isActive: state.calls.isRinging)
         }
+        .help(callsSubtitle)
     }
 
     private var callsSubtitle: String {
@@ -283,20 +237,13 @@ struct ConversationList: View {
 
     private var mediaRow: some View {
         let playing = state.media.current?.isPlaying == true
-        return HStack(spacing: 10) {
-            SurfaceIcon(symbol: playing ? "waveform" : "music.note",
-                        tint: playing ? Tenna.accent : .secondary,
-                        size: 34)
+        return Label {
+            Text("Media")
+        } icon: {
+            Image(systemName: playing ? "waveform" : "music.note")
                 .symbolEffect(.pulse, isActive: playing)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Media")
-                Text(mediaSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
         }
+        .help(mediaSubtitle)
     }
 
     private var mediaSubtitle: String {
@@ -307,49 +254,27 @@ struct ConversationList: View {
     }
 
     private var deviceRow: some View {
-        HStack(spacing: 10) {
-            SurfaceIcon(symbol: state.status.isConnected ? "iphone" : "iphone.slash",
-                        tint: state.status.isConnected ? Tenna.accent : .secondary,
-                        size: 34)
-            VStack(alignment: .leading, spacing: 1) {
+        Label {
+            HStack(spacing: Tenna.Spacing.s) {
                 Text(state.pairedDeviceName ?? "Phone")
-                Text(deviceSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
+                Spacer(minLength: 0)
+                if let battery = state.battery {
+                    Image(systemName: Tenna.batteryIcon(battery))
+                        .foregroundStyle(battery < 15 ? .red : .secondary)
+                        .help("\(battery)%\(state.charging ? " — charging" : "")")
+                }
             }
-            Spacer(minLength: 0)
-            if let battery = state.battery {
-                Image(systemName: Tenna.batteryIcon(battery))
-                    .foregroundStyle(battery < 15 ? .red : .secondary)
-                    .help("\(battery)%\(state.charging ? " — charging" : "")")
-            }
+        } icon: {
+            Image(systemName: state.status.isConnected ? "iphone" : "iphone.slash")
         }
+        .help(deviceSubtitle)
     }
 
     private var deviceSubtitle: String {
         if state.status.isConnected { return "Connected" }
         if state.serverActivity.isAttempting { return "Connecting…" }
         return state.isPaired ? "Waiting" : "Not paired"
-    }
-}
-
-private struct SearchFocusCompatibility: ViewModifier {
-    let focus: FocusState<Bool>.Binding
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content.searchFocused(focus)
-        } else {
-            content
-        }
-    }
-}
-
-private extension View {
-    func tennaSearchFocused(_ focus: FocusState<Bool>.Binding) -> some View {
-        modifier(SearchFocusCompatibility(focus: focus))
     }
 }
 
@@ -434,7 +359,7 @@ struct NewMessageSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: Tenna.Spacing.l) {
             PageHeader(title: "New text message",
                        subtitle: "Start an SMS conversation through your phone.",
                        symbol: "message.fill")
@@ -442,10 +367,8 @@ struct NewMessageSheet: View {
                     + "supported — those stay on the phone.")
 
             TextField("Phone number", text: $address)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .adaptiveGlass(cornerRadius: 14)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.large)
                 .focused($focused)
                 .onSubmit(start)
 
@@ -456,12 +379,11 @@ struct NewMessageSheet: View {
                 Button("Start", action: start)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canStart)
-                    .adaptiveGlassButton(prominent: true)
+                    .buttonStyle(.glassProminent)
             }
         }
-        .padding(24)
+        .padding(Tenna.Spacing.xl)
         .frame(width: 400)
-        .background(TennaBackdrop())
         .onAppear { focused = true }
     }
 

@@ -15,11 +15,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>26.0</string>
 
 	<!-- So a file dropped on the Dock icon, or `open -a Tennanova <file>`, reaches
 	     `application(_:open:)` and is sent to the phone. Viewer/None: this app neither
@@ -45,7 +45,9 @@
 
 	<!-- macOS 15+ requires both of these to use Bonjour / the local network. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Tennanova connects directly to your Android phone on this network to sync notifications and the clipboard. Nothing is sent to any server.</string>
+	<string>Tennanova connects directly to your Android phone on the local network. Sync stays between your nearby devices and uses no internet relay.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Tennanova uses Bluetooth to connect directly to your nearby Android phone when Wi-Fi blocks communication between devices.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_tennanova._tcp</string>

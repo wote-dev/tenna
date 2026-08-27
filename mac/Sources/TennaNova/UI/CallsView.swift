@@ -12,7 +12,7 @@ struct CallsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: Tenna.Spacing.xl) {
                 PageHeader(title: "Calls",
                            subtitle: "Answer and manage calls through your phone.",
                            symbol: "phone.fill",
@@ -27,24 +27,15 @@ struct CallsView: View {
                 }
 
                 if !state.calls.recents.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Recent").font(.headline)
-                            Spacer()
-                            Button("Clear") { state.calls.clearRecents() }
-                                .buttonStyle(.plain)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: Tenna.Spacing.s) {
+                        TennaListCard("Recent",
+                                      actionTitle: "Clear",
+                                      action: state.calls.clearRecents) {
                             ForEach(state.calls.recents) { call in
                                 CallRow(call: call)
                                 if call.id != state.calls.recents.last?.id { Divider() }
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .contentSurface(.card, cornerRadius: 22)
 
                         Caption("Calls seen while this Mac was connected. The phone's own "
                                 + "call log is not read — that would need a permission "
@@ -52,11 +43,10 @@ struct CallsView: View {
                     }
                 }
             }
-            .padding(28)
+            .padding(Tenna.Spacing.xl)
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .tennaScrollEdge(.top)
         .navigationTitle("Calls")
         .task { state.calls.markRecentsSeen() }
         // A call ending while this pane is open is being read as it lands, so the sidebar
@@ -121,7 +111,7 @@ struct CallCard: View {
                             .frame(maxWidth: .infinity)
                     }
                     .controlSize(.large)
-                    .adaptiveGlassButton(prominent: true)
+                    .buttonStyle(.glassProminent)
                     .tint(.green)
                     .keyboardShortcut(.defaultAction)
                 }
@@ -133,7 +123,7 @@ struct CallCard: View {
                             .frame(maxWidth: .infinity)
                     }
                     .controlSize(.large)
-                    .adaptiveGlassButton()
+                    .buttonStyle(.glass)
                 }
                 if call.canHangUp {
                     Button(role: .destructive) {
@@ -143,7 +133,7 @@ struct CallCard: View {
                             .frame(maxWidth: .infinity)
                     }
                     .controlSize(.large)
-                    .adaptiveGlassButton()
+                    .buttonStyle(.glass)
                 }
             }
 
@@ -172,9 +162,9 @@ struct CallCard: View {
                         + "away. Answering here picks up there.")
             }
         }
-        .padding(20)
+        .padding(Tenna.Spacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentSurface(.card, cornerRadius: 24)
+        .groupedSurface()
     }
 }
 
@@ -291,7 +281,7 @@ struct CallBanner: View {
                 Button { state.perform(.answer, on: call) } label: {
                     Label("Answer", systemImage: "phone.fill")
                 }
-                .adaptiveGlassButton(prominent: true)
+                .buttonStyle(.glassProminent)
                 .tint(.green)
             }
             if call.canDecline {
@@ -309,7 +299,7 @@ struct CallBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .adaptiveGlass(cornerRadius: 18)
+        .floatingGlass(cornerRadius: Tenna.Radius.medium)
         .padding(.horizontal, 12)
         .padding(.top, 10)
         .contentShape(.rect)

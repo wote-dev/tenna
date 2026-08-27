@@ -6,7 +6,6 @@
 
 - [ ] `cd mac && ./test.sh` passes
 - [ ] `cd android && ./gradlew testDebugUnitTest` passes
-- [ ] `cd relay && npm test` passes, if the relay changed
 
 ## Wire format
 

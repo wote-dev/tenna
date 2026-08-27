@@ -8,21 +8,21 @@ struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Tenna.Spacing.m) {
             header
 
             // First, and above the connection detail: someone reaching for the menu bar
             // while their phone is ringing wants one of two buttons and nothing else.
             if let call = state.calls.current {
                 liveCall(call)
-                    .padding(14)
-                    .contentSurface(.card, cornerRadius: 20)
+                    .padding(Tenna.Spacing.m)
+                    .groupedSurface(cornerRadius: Tenna.Radius.medium)
             }
 
             if let media = state.media.current {
                 nowPlaying(media)
-                    .padding(14)
-                    .contentSurface(.card, cornerRadius: 20)
+                    .padding(Tenna.Spacing.m)
+                    .groupedSurface(cornerRadius: Tenna.Radius.medium)
             }
 
             Group {
@@ -32,9 +32,9 @@ struct MenuBarView: View {
                     waitingBody
                 }
             }
-            .padding(14)
+            .padding(Tenna.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentSurface(.inset, cornerRadius: 18)
+            .groupedSurface(cornerRadius: Tenna.Radius.medium)
 
             Button {
                 openWindow(id: AppScene.mainWindow)
@@ -46,7 +46,7 @@ struct MenuBarView: View {
             }
             .keyboardShortcut(.defaultAction)
             .controlSize(.large)
-            .adaptiveGlassButton(prominent: true)
+            .buttonStyle(.glassProminent)
 
             HStack {
                 // Not gated on being connected: a stuck phone is exactly when unpairing
@@ -60,9 +60,8 @@ struct MenuBarView: View {
             }
             .font(.caption)
         }
-        .padding(18)
+        .padding(Tenna.Spacing.l)
         .frame(width: 310)
-        .background(TennaBackdrop())
     }
 
     /// The ringing or in-progress call, answerable without opening the window.
@@ -86,7 +85,7 @@ struct MenuBarView: View {
                         Label("Answer", systemImage: "phone.fill")
                             .frame(maxWidth: .infinity)
                 }
-                .adaptiveGlassButton(prominent: true)
+                .buttonStyle(.glassProminent)
                 .tint(.green)
                 }
                 if call.canDecline {
@@ -143,10 +142,10 @@ struct MenuBarView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: Tenna.Spacing.m) {
             SurfaceIcon(symbol: state.status.isConnected ? "iphone.badge.play" : "iphone.slash",
                         tint: state.status.isConnected ? Tenna.accent : .secondary,
-                        size: 38)
+                        size: 34, style: .chip)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Tennanova").font(.headline)
                 Text(headerStatus)
@@ -161,7 +160,10 @@ struct MenuBarView: View {
     }
 
     private var headerStatus: String {
-        if state.status.isConnected { return state.status.label }
+        if state.status.isConnected {
+            return state.connectionTransport == .bluetooth
+                ? "Connected over Bluetooth" : state.status.label
+        }
         if let attempt = state.serverActivity.label { return attempt }
         return state.isPaired
             ? "Paired · listening for phone"
@@ -189,7 +191,7 @@ struct MenuBarView: View {
                     Label("Mirror Phone", systemImage: "play.rectangle")
                         .frame(maxWidth: .infinity)
                 }
-                .adaptiveGlassButton()
+                .buttonStyle(.glass)
                 .disabled(!state.mirror.canMirror)
                 .padding(.top, 6)
             }

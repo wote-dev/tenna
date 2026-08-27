@@ -24,34 +24,29 @@ internal data class ConnectionEndpoint(
     val port: Int,
     val isUsb: Boolean,
     /** Exact route learned from all-network NSD; null for persisted and USB endpoints. */
-    val network: android.net.Network? = null,
-    /**
-     * Loopback port served by [RelayBridge], which tunnels to the Mac over the internet.
-     *
-     * Marked rather than inferred from the address because it is loopback like USB but
-     * behaves like nothing else: the far end is several hundred milliseconds away, and
-     * the address is an implementation detail that must never be remembered as a host.
-     */
-    val isRelay: Boolean = false
+    val network: android.net.Network? = null
 )
 
 /**
- * USB first, then every address the Mac has told us about, best-known first. The list
- * exists because the Mac moves between networks — LAN, its own Internet Sharing, the far
- * side of a phone hotspot — and only the phone can find out which one is live today.
+ * Direct endpoints only. Primary-session election selects one family at a time; the
+ * combined form remains useful to the direct-only screen-mirroring socket.
  */
 internal fun buildEndpointCandidates(
     lanHosts: List<String>,
     lanPort: Int,
     usbPort: Int?,
     discovered: List<ConnectionEndpoint> = emptyList(),
-    relayPort: Int? = null
+    mode: EndpointMode = EndpointMode.ALL
 ): List<ConnectionEndpoint> = buildList {
-    if (usbPort != null) add(ConnectionEndpoint("127.0.0.1", usbPort, true))
+    if (mode != EndpointMode.LAN_ONLY && usbPort != null) {
+        add(ConnectionEndpoint("127.0.0.1", usbPort, true))
+    }
     // A just-resolved address is both current and tied to the exact Android Network that
     // heard it, so it precedes addresses remembered from earlier networks.
-    addAll(discovered.filterNot { it.isUsb })
-    lanHosts.forEach { add(ConnectionEndpoint(it, lanPort, false)) }
+    if (mode != EndpointMode.USB_ONLY) {
+        addAll(discovered.filterNot { it.isUsb })
+        lanHosts.forEach { add(ConnectionEndpoint(it, lanPort, false)) }
+    }
     // Unknown-USB fallback, deliberately *last*.
     //
     // `usbPort` is only ever taught by the Mac, and the Mac only advertises it while the
@@ -60,16 +55,13 @@ internal fun buildEndpointCandidates(
     // cannot be told either: `mac.hosts` needs a session that can never be established.
     // Trying loopback costs one 1s timeout after every real address has already failed,
     // which is the only situation where it matters.
-    if (usbPort == null && (lanHosts.isNotEmpty() || discovered.isNotEmpty())) {
+    if (mode != EndpointMode.LAN_ONLY && usbPort == null &&
+        (mode == EndpointMode.USB_ONLY || lanHosts.isNotEmpty() || discovered.isNotEmpty())) {
         add(ConnectionEndpoint("127.0.0.1", lanPort, true))
     }
-    // Last, always. The relay works from anywhere with internet, which is exactly why it
-    // must never win a race against a direct route: going through a server on the other
-    // side of the country to reach a Mac on the same desk would be absurd.
-    if (relayPort != null) {
-        add(ConnectionEndpoint("127.0.0.1", relayPort, isUsb = false, isRelay = true))
-    }
 }.distinctBy { Triple(it.host, it.port, it.network?.networkHandle) }
+
+internal enum class EndpointMode { ALL, LAN_ONLY, USB_ONLY }
 
 /** TLS-pinned, single-flight WebSocket client. */
 internal class SocketClient(
@@ -80,14 +72,15 @@ internal class SocketClient(
     private val onStateChange: (State) -> Unit,
     /** Fresh NSD results, including the exact route on which each Mac was found. */
     private val discoveredEndpoints: () -> List<ConnectionEndpoint> = { emptyList() },
-    /** Loopback port of a live [RelayBridge], or null when there is no relay route. */
-    private val relayPort: () -> Int? = { null },
+    private val endpointMode: EndpointMode = EndpointMode.ALL,
+    /** A coordinator owns reconnect timing when several transports are racing. */
+    private val manageReconnect: Boolean = true,
     /**
      * Every known address failed without a single connection this round. The caller uses
      * this to fall back to probing the subnet — the Mac may be somewhere new entirely.
      */
     private val onEndpointsExhausted: () -> Unit = {}
-) {
+) : SessionLane {
     enum class State { DISCONNECTED, CONNECTING, CONNECTED, PIN_MISMATCH, AUTH_FAILED, UNPAIRED }
 
     /**
@@ -96,7 +89,7 @@ internal class SocketClient(
      * whether it took a cable, the local network, or a server on the internet.
      */
     @Volatile
-    var transport: ConnectionTransport = ConnectionTransport.NONE
+    override var transport: ConnectionTransport = ConnectionTransport.NONE
         private set
 
     private val shouldRun = AtomicBoolean(false)
@@ -139,7 +132,7 @@ internal class SocketClient(
     private var state = State.DISCONNECTED
     private var fatal = false
 
-    fun start() {
+    override fun start() {
         if (shouldRun.getAndSet(true)) return
         synchronized(lifecycleLock) {
             fatal = false
@@ -148,7 +141,7 @@ internal class SocketClient(
         connect()
     }
 
-    fun stop() {
+    override fun stop() {
         shouldRun.set(false)
         val old: WebSocket?
         val oldClient: OkHttpClient?
@@ -174,7 +167,7 @@ internal class SocketClient(
      * rejects the handshake was retried once a second forever: the open reset the delay,
      * the rejection closed the socket, and nothing ever grew it.
      */
-    fun sessionAuthenticated() {
+    override fun sessionAuthenticated() {
         synchronized(lifecycleLock) {
             backoffMs = 1_000L
             disarmWatchdogLocked()
@@ -185,7 +178,7 @@ internal class SocketClient(
      * The Mac refused our credentials. Terminal in the same way a pin mismatch is — the
      * token is wrong and reconnecting cannot make it right — so stop and let the UI say so.
      */
-    fun failAuthentication() {
+    override fun failAuthentication() {
         val old: WebSocket?
         val oldClient: OkHttpClient?
         synchronized(lifecycleLock) {
@@ -206,25 +199,25 @@ internal class SocketClient(
         setState(State.AUTH_FAILED)
     }
 
-    fun send(json: JSONObject): Boolean = synchronized(sendLock) {
+    override fun send(json: JSONObject): Boolean = synchronized(sendLock) {
         ws?.send(json.toString()) ?: false
     }
 
     /** One complete application binary message, used by the dedicated mirror socket. */
-    fun sendBinary(bytes: ByteArray): Boolean = synchronized(sendLock) {
+    override fun sendBinary(bytes: ByteArray): Boolean = synchronized(sendLock) {
         ws?.send(bytes.toByteString()) ?: false
     }
 
     /** Bytes OkHttp has accepted but not yet written to the network. */
-    val queuedBytes: Long get() = synchronized(sendLock) { ws?.queueSize() ?: 0L }
+    override val queuedBytes: Long get() = synchronized(sendLock) { ws?.queueSize() ?: 0L }
 
     /** Queues a JSON header and binary body without allowing another pair to interleave. */
-    fun sendBinary(header: JSONObject, bytes: ByteArray): Boolean = synchronized(sendLock) {
+    override fun sendBinary(header: JSONObject, bytes: ByteArray): Boolean = synchronized(sendLock) {
         val socket = ws ?: return@synchronized false
         socket.send(header.toString()) && socket.send(bytes.toByteString())
     }
 
-    val isConnected: Boolean get() = state == State.CONNECTED
+    override val isConnected: Boolean get() = state == State.CONNECTED
 
     private fun connect() {
         if (!shouldRun.get()) return
@@ -242,7 +235,7 @@ internal class SocketClient(
             settings.port,
             settings.usbPort,
             discoveredEndpoints(),
-            relayPort()
+            endpointMode
         )
         if (endpoints.isEmpty() || spki == null) {
             setState(State.UNPAIRED)
@@ -283,7 +276,7 @@ internal class SocketClient(
             // routes every unbound socket there.
             // Loopback in both cases, so binding to a network would send it out a real
             // interface and lose the tunnel entirely.
-            if (!endpoint.isUsb && !endpoint.isRelay) {
+            if (!endpoint.isUsb) {
                 (endpoint.network ?: NetworkRoutes.networkFor(context, endpoint.host))?.let { network ->
                     builder.socketFactory(network.socketFactory)
                     builder.dns(object : Dns {
@@ -319,17 +312,13 @@ internal class SocketClient(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (!isCurrent(id, index)) return
                     opened.set(true)
-                    transport = when {
-                        endpoint.isRelay -> ConnectionTransport.RELAY
-                        endpoint.isUsb -> ConnectionTransport.USB
-                        else -> ConnectionTransport.LAN
-                    }
+                    transport = if (endpoint.isUsb) ConnectionTransport.USB
+                        else ConnectionTransport.LAN
                     Log.i(TAG, "connected over ${describe(endpoint)} " +
                         "to ${endpoint.host}:${endpoint.port}")
                     // The address that just worked leads the list next time, so a phone
                     // that stays on one hotspot stops paying for the stale entries. The
-                    // relay's loopback address is not a host and must never enter that list.
-                    if (!endpoint.isUsb && !endpoint.isRelay) settings.promoteHost(endpoint.host)
+                    if (!endpoint.isUsb) settings.promoteHost(endpoint.host)
                     setState(State.CONNECTED)
                     // A Mac that accepts the socket and then never acks `hello` leaves us
                     // in AUTHENTICATING with nothing to time it out. Cleared by
@@ -427,7 +416,7 @@ internal class SocketClient(
     }
 
     private fun scheduleReconnect(failedGeneration: Long) {
-        if (!shouldRun.get()) return
+        if (!shouldRun.get() || !manageReconnect) return
         val task: Runnable
         synchronized(lifecycleLock) {
             if (fatal || failedGeneration != generation || reconnect != null) return
@@ -450,7 +439,7 @@ internal class SocketClient(
      * healthy session used to be torn down every few seconds. A socket that is connected but
      * secretly dead is caught by the 20s ping instead.
      */
-    fun retryNow() {
+    override fun retryNow() {
         if (!shouldRun.get() || state == State.CONNECTED) return
         val old: WebSocket?
         val oldClient: OkHttpClient?
@@ -470,21 +459,12 @@ internal class SocketClient(
         connect()
     }
 
-    /**
-     * The relay gets far more room than a LAN address.
-     *
-     * It is loopback, but the bridge behind it has to reach a server on the internet and
-     * wait for the Mac to be told to pick the stream up — a second is normal, and the
-     * only alternative to waiting is falling back to nothing at all.
-     */
     private fun connectTimeoutFor(endpoint: ConnectionEndpoint): Long = when {
-        endpoint.isRelay -> RELAY_CONNECT_TIMEOUT_MS
         endpoint.isUsb -> USB_CONNECT_TIMEOUT_MS
         else -> LAN_CONNECT_TIMEOUT_MS
     }
 
     private fun describe(endpoint: ConnectionEndpoint): String = when {
-        endpoint.isRelay -> "relay"
         endpoint.isUsb -> "USB"
         else -> "LAN"
     }
@@ -543,7 +523,6 @@ internal class SocketClient(
         const val TAG = "TennaNova"
         const val LAN_CONNECT_TIMEOUT_MS = 3_000L
         const val USB_CONNECT_TIMEOUT_MS = 1_000L
-        const val RELAY_CONNECT_TIMEOUT_MS = 20_000L
         /** Headroom over the TCP connect for the TLS handshake and the HTTP-101 upgrade. */
         const val HANDSHAKE_GRACE_MS = 5_000L
         /** From an open socket to `hello.ack`. Generous: the Mac replays notifications first. */

@@ -9,23 +9,23 @@ Local-only. No account, no cloud service, no telemetry.
 
 [![CI](https://github.com/wote-dev/tenna/actions/workflows/ci.yml/badge.svg)](https://github.com/wote-dev/tenna/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
+![macOS 26+](https://img.shields.io/badge/macOS-26%2B-black)
 ![Android 13+](https://img.shields.io/badge/Android-13%2B-3ddc84)
 
 </div>
 
-Two apps talking over a pinned TLS WebSocket: on your LAN, through a USB tunnel, or through a
-relay that can only see ciphertext. Screen video uses a second pinned socket and never uses the relay.
+Two apps talking directly over pinned TLS WebSockets on LAN/USB or an authenticated,
+AES-GCM-framed Bluetooth L2CAP channel. Screen video stays on LAN/USB.
 
 ```
-macOS (SwiftUI, menu bar + window)  ◀── TLS/WSS ──▶  Android (Compose)
+macOS (SwiftUI, menu bar + window)  ◀── TLS/WSS or BLE L2CAP ──▶  Android (Compose)
   NWListener hosts the socket                          NotificationListenerService
   Bonjour _tennanova._tcp                              SMS provider + SmsManager
   UNUserNotificationCenter                             CallStyle notification intents
   SwiftUI Now Playing controls                        MediaSessionManager
   NSPasteboard                                         ClipboardManager
   ~/Downloads                                          MediaStore Downloads
-  bundled adb reverse                                  hosts nothing; always the client
+  CoreBluetooth + bundled adb                          BLE central + network client
 ```
 
 ---
@@ -216,14 +216,15 @@ The Mac is always the server; the phone is always the client. The phone roams an
 not, so inverting that would mean the Mac chasing an address that changes every time the phone
 leaves the house.
 
-The phone tries, in order:
+By default the phone starts filtered Bluetooth discovery and every current LAN route together.
+LAN claims immediately; Bluetooth waits 350 ms for an already-opening LAN connection, then
+claims. USB starts after four seconds. **Prefer USB** reverses the head start: USB gets one
+second before LAN and Bluetooth launch. The first ready route wins and cancels the others.
 
-1. **USB:** `127.0.0.1:18777`, against an `adb reverse` tunnel the Mac maintains. 1s timeout.
-2. **Every LAN address the Mac answers on**, best first. 3s timeout each.
-3. **The relay**, last. 20s timeout, because the relay has to hand the stream to the Mac.
-
-The order is the point: a Mac on the same desk is never reached by way of a server on another
-continent.
+If an offline phone has backed off after repeated failures, **Connect now** in its Bluetooth
+fallback row cancels that wait and makes one low-latency Bluetooth-only attempt. That foreground
+attempt does not replace a working LAN or USB session; if it cannot find the paired Mac, the normal
+connection ladder resumes immediately.
 
 The Mac advertises *all* of its addresses, and re-advertises whenever the list changes
 mid-session. One address is not enough: on a hotspot the useful address is on a tether or
@@ -327,8 +328,8 @@ or bypass that approval. Video is H.264 at up to 30 fps with a 1920-pixel long-e
 over a separate pinned-TLS WebSocket so files, calls, notifications and clipboard messages stay
 responsive.
 
-Mirroring works only on a direct local Wi-Fi or USB route. It is refused while the primary
-connection is relayed. The phone must remain on and unlocked. Locking it, using Android's system
+Mirroring works only on a local Wi-Fi or USB route. It is refused while the primary
+connection uses Bluetooth. The phone must remain on and unlocked. Locking it, using Android's system
 screen-sharing stop control, unpairing, closing the Mac mirror window, or losing the direct video
 route stops capture and releases the encoder and projection. Rotation reconfigures the stream
 without asking for approval again.
@@ -337,7 +338,7 @@ Accessibility is optional. When enabled, Tennanova injects bounded tap and swipe
 Back, Home or Recents global actions only for the active, user-approved mirror session. It still
 never retrieves Android's window-content tree. Without Accessibility, mirroring remains available
 as view-only. Secure or DRM-protected windows may appear blank by Android design. Audio, keyboard
-input, multi-touch, remote unlocking, screen-off capture, recording and relay video are not
+input, multi-touch, remote unlocking, screen-off capture, recording and Bluetooth video are not
 included.
 
 ### Files
@@ -347,8 +348,7 @@ because the two want opposite things: a clip is small, immediate and replaces th
 while a file is large, slow and must survive a connection that does not.
 
 A file is split into 256 KiB chunks, each a JSON header immediately followed by one binary
-frame. The size is not arbitrary — the relay re-chunks everything at 32 KiB, and OkHttp
-closes a socket whose outbound queue passes 16 MiB — and it is what makes a progress bar
+frame. It stays bounded for Bluetooth and below OkHttp's outbound-queue limit, and it makes a progress bar
 mean something: a 14 MB video moves it fifty-five times rather than once.
 
 The sender may run at most 4 MiB ahead of the receiver. `file.ack` is what returns that
@@ -381,54 +381,24 @@ works from a shell). On the phone there is one: **Share → Tennanova**. Sharing
 to the clipboard as it always has; sharing an image asks which you meant, because a screenshot
 sent to paste and a photo sent to keep are the same gesture.
 
-### The relay
+### Isolated public Wi-Fi
 
-Public, hotel and corporate Wi-Fi very often run **AP client isolation**: every packet from one
-client to another is dropped at the access point. No LAN transport survives that, because the
-block sits below the layer an app runs at, so no amount of mDNS or subnet probing changes it.
-On one such network the Mac could see 45 neighbours in its ARP table, zero other Bonjour
-services, and not one open TCP port among them.
+Public, hotel and corporate Wi-Fi often run **AP client isolation**, dropping every packet
+between clients at the access point. Tennanova bypasses the access point with the devices'
+nearby radios: the Mac advertises one fixed BLE service, the phone verifies the pinned Mac
+identity, and both open a direct LE L2CAP channel.
 
-Both devices can still reach the internet, so each dials *out* to a relay over `wss` on 443 and
-it forwards bytes between them.
-
-**The relay cannot see anything.** What it forwards is the phone's ordinary TLS session to the
-Mac: the same one, pinned to the same key, negotiated end to end *through* the pipe. The relay
-carries ciphertext it holds no key for. It can delay or drop a session; it cannot read one,
-forge one, or authenticate as either device. Nothing in it parses, stores or logs a payload
-byte. Neither app's protocol code even knows it exists, because each end runs a local loopback
-pump.
-
-A room is named `base64url(sha256(secret))`. The **Mac** holds the secret and is the only party
-that can host the room; the **phone** is handed only the room id, so it can join but never
-host. Knowing a room id buys someone a TCP pipe to the Mac's listener, exactly the exposure of
-being on the same LAN, and the pinned certificate and pairing token still guard the session.
-
-Builds default to a relay at `tennanova-relay.fly.dev`. That is **the author's own instance**,
-run on a small Fly machine so a fresh clone has a working fallback. It is best-effort with no
-uptime promise, it may be rate-limited or retired, and as above it cannot read a byte of what
-it carries. **Run your own.** `relay/` deploys to Fly, Railway, Render or a VPS behind Caddy:
-
-```bash
-defaults write com.tennanova.mac relayHost my-relay.example.com
-```
-
-Or stay LAN and USB only, and never dial out at all:
-
-```bash
-defaults write com.tennanova.mac relayEnabled -bool NO
-```
-
-Serverless hosts will not work: a Tennanova session is meant to idle for hours, and
-Vercel/Lambda-style functions cap request duration. See **[relay/README.md](relay/README.md)**.
+The existing 32-byte pairing credential authenticates a nonce exchange with HMAC-SHA256.
+HKDF-SHA256 derives directional keys; every application frame is length-prefixed and protected
+with AES-256-GCM plus a monotonic sequence nonce. Tampering, truncation and replay close the
+session. No hosted service, account, DNS lookup or internet destination is involved.
 
 ---
 
 ## Privacy and permissions
 
 Nothing needs an account. Nothing is uploaded. There is no analytics or crash-reporting SDK in
-either app, and the only network destinations are your own Mac and, if you leave it enabled,
-the relay, which carries ciphertext.
+either app. Connections are local-only: your Mac over LAN, nearby Bluetooth, or USB.
 
 **What the Android app asks for:**
 
@@ -440,6 +410,7 @@ the relay, which carries ciphertext.
 | `READ_CONTACTS` | Resolving numbers to names on the phone | Optional, with SMS |
 | `ANSWER_PHONE_CALLS`, `READ_PHONE_STATE` | Answering a dialer whose notification carries no buttons | Optional; calls still ring without it |
 | `POST_NOTIFICATIONS` | File-arrival notices and Mac-started mirror approval notices | Optional; open the Android dashboard to approve if denied |
+| `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT` | Direct nearby fallback when Wi-Fi isolates clients | Optional; LAN and USB remain functional if denied |
 | MediaProjection foreground service | A currently approved screen-mirror session | Android asks for capture approval every session |
 | `INTERNET`, `ACCESS_NETWORK_STATE` | The socket itself | Required |
 
@@ -451,7 +422,7 @@ default-dialer role.
 | | |
 |---|---|
 | TLS identity (PKCS#12) | `~/Library/Application Support/TennaNova/identity.p12`, imported into an app-owned keychain |
-| Paired device, tokens, relay secret | `UserDefaults` for `com.tennanova.mac` |
+| Paired device and tokens | `UserDefaults` for `com.tennanova.mac` |
 | Conversation history | `~/Library/Application Support/com.tennanova.mac/history.json` |
 | Image assets (icons, avatars, artwork) | `~/Library/Caches/com.tennanova.mac/icons/` |
 | Received files | `~/Downloads`, staged in `~/Library/Caches/com.tennanova.mac/transfers/` while in flight |
@@ -463,15 +434,14 @@ Unpairing from either device forgets the phone and deletes the conversations tha
 ## Troubleshooting
 
 **The phone can't reach the Mac at all.**
-Almost always **AP client isolation**: the router is dropping device-to-device traffic. Three
-ways out, in order of preference:
+Often **AP client isolation**: the router is dropping device-to-device traffic. Tennanova
+automatically works around it over Bluetooth. If Bluetooth is unavailable:
 
 1. **USB.** Leave the phone connected. The Mac detects a single connected Tennanova phone and
    maintains `adb reverse tcp:18777 tcp:18777` automatically, including across detach and
    reattach. USB debugging must be enabled and this Mac authorized on the phone, which is
    normally already true if you sideloaded the app yourself.
-2. **The relay**, which is what it exists for.
-3. **Turn client isolation off** on the router, if it's yours.
+2. **Turn client isolation off** on the router, if it's yours.
 
 **Hotspots.** Both directions work, with no cable and no re-pairing: phone hotspot with the Mac
 joining it, or Mac Internet Sharing with the phone joining that. The first connection on a new
@@ -527,7 +497,6 @@ adb logcat -s TennaNova:V TennaClipboard:V
 protocol/PROTOCOL.md   the wire format; the contract, change both apps together
 mac/                   SwiftPM package, make-app.sh, test.sh
 android/               Gradle project
-relay/                 the blind byte pipe, and how to deploy your own
 Tennanova.apk          the phone app, built from this source
 assets/icon/           icon masters; every app icon is generated from these
 tools/make-icons.sh    the generator

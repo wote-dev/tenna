@@ -13,7 +13,9 @@ concurrency:
 jobs:
   mac:
     name: Mac app
-    runs-on: macos-latest
+    # Pinned rather than `macos-latest`: the package targets macOS 26, and a runner
+    # image still on Sequoia ships an SDK that cannot build that target at all.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Run the Swift Testing suite
@@ -38,18 +40,3 @@ jobs:
       - name: Run the JUnit suite
         working-directory: android
         run: ./gradlew --no-daemon testDebugUnitTest
-
-  relay:
-    name: Relay
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: relay/package-lock.json
-      - run: npm ci
-        working-directory: relay
-      - run: npm test
-        working-directory: relay

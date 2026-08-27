@@ -39,7 +39,9 @@ final class MirrorVideoRenderer {
     func enqueue(_ packet: MirrorVideoPacket) {
         precondition(Thread.isMainThread)
         guard packet.generation == generation, let format else { return }
-        if layer.status == .failed {
+        // `layer.status` is deprecated since macOS 15; the renderer below is the
+        // replacement, and the very next check already goes through it.
+        if layer.sampleBufferRenderer.status == .failed {
             recover(sessionId: sessionId)
             return
         }

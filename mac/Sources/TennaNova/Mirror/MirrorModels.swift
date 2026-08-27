@@ -20,7 +20,7 @@ enum MirrorPhase: String, Codable, CaseIterable {
 }
 
 enum MirrorRoute: String, Codable {
-    case lan, usb, relay
+    case lan, usb, bluetooth
 
     var isLocal: Bool { self == .lan || self == .usb }
 }

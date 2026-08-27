@@ -47,9 +47,8 @@ enum Proto {
     /// makes in its cache stops being a reasonable thing to ask of a phone.
     static let maxFileBytes = 2 * 1024 * 1024 * 1024
 
-    /// One `file.chunk` body. Not arbitrary: the relay re-chunks at 32 KiB with 2 MiB of
-    /// backpressure, OkHttp closes a socket whose outbound queue passes 16 MiB, and a
-    /// whole-file frame would move the progress bar exactly once.
+    /// One `file.chunk` body. Small enough for bounded Bluetooth backpressure and large
+    /// enough that LAN/USB acknowledgements are not a meaningful share of traffic.
     static let fileChunkBytes = 256 * 1024
 
     /// How many chunks a sender may have unacked. `file.ack` is what returns the credit.
@@ -126,15 +125,6 @@ struct HelloAck: Codable {
     /// See `MacHosts.usbPort`. Repeated here so a reconnecting phone re-learns the USB
     /// endpoint immediately rather than waiting for the next address change.
     var usbPort: Int?
-    /// Where this Mac can be reached when the local network refuses to carry traffic
-    /// between its own clients.
-    ///
-    /// Sent on every connection rather than only in the QR, for the same reason as
-    /// `usbPort`: phones paired before the relay existed, or before it was deployed,
-    /// would otherwise never learn about it without rescanning a code — and the moment
-    /// they need it is the moment they cannot reach the Mac to be told.
-    var relayHost: String?
-    var relayRoom: String?
     var capabilities: [String] = [Proto.imageClipboardCapability,
                                   Proto.fileTransferCapability,
                                   Proto.mirrorVideoCapability,
@@ -161,15 +151,6 @@ struct MacHosts: Codable {
     /// Mac's complete account of where it can be reached, so the phone replaces rather
     /// than merges.
     var usbPort: Int?
-    /// Where this Mac can be reached when the local network refuses to carry traffic
-    /// between its own clients.
-    ///
-    /// Sent on every connection rather than only in the QR, for the same reason as
-    /// `usbPort`: phones paired before the relay existed, or before it was deployed,
-    /// would otherwise never learn about it without rescanning a code — and the moment
-    /// they need it is the moment they cannot reach the Mac to be told.
-    var relayHost: String?
-    var relayRoom: String?
 }
 
 struct HelloNack: Codable {

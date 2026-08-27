@@ -33,7 +33,7 @@ object SubnetScanner {
     private const val MAX_ADDRESSES = 640
     /** /23 is 510 hosts. Anything wider is a corporate LAN, not a hotspot. */
     private const val MIN_PREFIX = 23
-    private const val MIN_INTERVAL_MS = 30_000L
+    private const val MIN_INTERVAL_MS = 120_000L
 
     /** Carrier interfaces: a probe there is wasted battery and someone else's subnet. */
     private val SKIPPED_INTERFACES =
@@ -44,19 +44,18 @@ object SubnetScanner {
     @Volatile
     private var lastRunAt = 0L
 
-    /** At most one scan at a time, and no more often than every 30 seconds. */
+    /** At most one real tether scan at a time, and no more often than every two minutes. */
     fun scan(context: Context, port: Int, onFound: (List<String>) -> Unit) {
         val now = SystemClock.elapsedRealtime()
         if (lastRunAt != 0L && now - lastRunAt < MIN_INTERVAL_MS) return
         if (!running.compareAndSet(false, true)) return
-        lastRunAt = now
-
         val work = Runnable {
             try {
                 val targets = targets(context)
                 if (targets.isEmpty()) {
                     Log.i(TAG, "no probeable subnet on this phone")
                 } else {
+                    lastRunAt = SystemClock.elapsedRealtime()
                     Log.i(TAG, "probing ${targets.size} addresses on port $port")
                     val found = probe(targets, port)
                     if (found.isEmpty()) {
@@ -127,6 +126,10 @@ object SubnetScanner {
 
                 val ownAddress = local.hostAddress ?: continue
                 val network = NetworkRoutes.networkFor(context, ownAddress)
+                // Ordinary Wi-Fi has an Android Network and is already covered by NSD plus
+                // remembered endpoints. The tether interface is the exceptional route
+                // with no Android Network, and the only place a subnet sweep adds value.
+                if (!shouldProbeSubnet(hasAndroidRoute = network != null)) continue
                 val base = maskedBase(local.address, prefix)
                 val hostCount = (1 shl (32 - prefix)) - 2
 
@@ -143,6 +146,8 @@ object SubnetScanner {
         }
         return result.values.toList()
     }
+
+    internal fun shouldProbeSubnet(hasAndroidRoute: Boolean): Boolean = !hasAndroidRoute
 
     internal fun maskedBase(address: ByteArray, prefix: Int): ByteArray {
         val out = address.copyOf()

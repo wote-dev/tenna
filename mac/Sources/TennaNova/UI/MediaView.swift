@@ -6,7 +6,7 @@ struct MediaView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: Tenna.Spacing.xl) {
                 PageHeader(title: "Media",
                            subtitle: "Control what is playing on your phone.",
                            symbol: "music.note")
@@ -21,11 +21,10 @@ struct MediaView: View {
                 Caption("Playback and audio stay on your phone. Tennanova sends only "
                         + "the controls this player says it supports.")
             }
-            .padding(28)
+            .padding(Tenna.Spacing.xl)
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .tennaScrollEdge(.top)
         .navigationTitle("Media")
     }
 
@@ -56,7 +55,7 @@ private struct NowPlayingCard: View {
     let media: MirroredMedia
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: Tenna.Spacing.xl) {
             MediaArtwork(
                 artwork: state.icons[media.artworkHash],
                 appIcon: state.icons[media.appIconHash],
@@ -97,9 +96,9 @@ private struct NowPlayingCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(24)
+        .padding(Tenna.Spacing.xl)
         .frame(maxWidth: .infinity)
-        .contentSurface(.card, cornerRadius: 28)
+        .groupedSurface()
     }
 }
 
