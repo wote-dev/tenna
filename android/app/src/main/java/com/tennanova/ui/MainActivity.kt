@@ -214,8 +214,8 @@ class MainActivity : ComponentActivity() {
         // though the backdrop stays pale. isNavigationBarContrastEnforced is what stops
         // Android painting a translucent grey band over the bottom of the gradient.
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(TRANSPARENT, TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(TRANSPARENT, TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT)
         )
         window.isNavigationBarContrastEnforced = false
         consumePairingExtra(intent)
@@ -243,6 +243,7 @@ class MainActivity : ComponentActivity() {
                     onSetPreferUsb = viewModel::setPreferUsb,
                     onEnableBluetooth = ::enableBluetooth,
                     onConnectBluetoothNow = viewModel::connectBluetoothNow,
+                    onRetryConnection = { RuntimeStatusStore.retryConnection() },
                     onGrantCallControl = ::requestCallControl,
                     onStartMirror = ::startMirror,
                     onStopMirror = {
@@ -279,6 +280,9 @@ class MainActivity : ComponentActivity() {
         if (viewModel.hasNotificationAccess() &&
             !RuntimeStatusStore.state.value.connectionServiceRunning) {
             requestNotificationRebind()
+        } else if (viewModel.isPaired() &&
+            RuntimeStatusStore.state.value.connection != com.tennanova.core.ConnectionStatus.CONNECTED) {
+            RuntimeStatusStore.retryConnection()
         }
         if (onboardingStep != null) advanceOnboarding()
     }

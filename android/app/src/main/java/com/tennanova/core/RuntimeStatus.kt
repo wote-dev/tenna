@@ -181,6 +181,7 @@ object RuntimeStatusStore {
     } ?: false
     fun pairingChanged() = serviceRef.get()?.onPairingChanged()
     fun connectionPreferenceChanged() = serviceRef.get()?.onConnectionPreferenceChanged()
+    fun retryConnection() = serviceRef.get()?.onRetryConnection()
     fun connectBluetoothNow(): Boolean = serviceRef.get()?.onConnectBluetoothNow() == true
 
     /** The UI's way to hand shared documents to the service that owns the socket. */

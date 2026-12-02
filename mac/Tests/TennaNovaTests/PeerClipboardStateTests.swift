@@ -53,6 +53,15 @@ struct PeerClipboardStateTests {
         #expect(afterReset)
     }
 
+    @Test func offlineCopyDoesNotPoisonReconnectSync() {
+        var peer = PeerClipboardState()
+        #expect(peer.needsSend("text:copied offline"))
+        // Send failed while disconnected, so `note` is not called.
+        #expect(peer.needsSend("text:copied offline"))
+        peer.note("text:copied offline")
+        #expect(!peer.needsSend("text:copied offline"))
+    }
+
     @Test func bluetoothUsesASmallerClipboardImageTarget() {
         #expect(PasteboardBridge.transferLimit(for: "bluetooth") == 4 * 1024 * 1024)
         #expect(PasteboardBridge.transferLimit(for: "lan") == Proto.maxImageBytes)

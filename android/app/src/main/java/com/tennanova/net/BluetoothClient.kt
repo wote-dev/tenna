@@ -65,6 +65,8 @@ internal class BluetoothClient(
     @Volatile private var connected = false
     private var gatt: BluetoothGatt? = null
     private var scanCallback: ScanCallback? = null
+    private var scanTimeout: Runnable? = null
+    private var setupTimeout: Runnable? = null
     private var socket: BluetoothSocket? = null
     private var output: OutputStream? = null
     private var codec: BluetoothRecordCodec? = null
@@ -190,16 +192,24 @@ internal class BluetoothClient(
                     return
                 }
         }
-        handler.postDelayed({
+        val timeout = Runnable {
             if (isCurrent(id) && !connected && !found.get()) {
                 stopScan(callback)
                 onStateChange(SocketClient.State.DISCONNECTED)
             }
-        }, DISCOVERY_TIMEOUT_MS)
+        }
+        synchronized(lock) {
+            if (!running || generation != id) return
+            scanTimeout?.let(handler::removeCallbacks)
+            scanTimeout = timeout
+        }
+        handler.postDelayed(timeout, DISCOVERY_TIMEOUT_MS)
     }
 
     private fun stopScan(expected: ScanCallback? = null) {
         val callback = synchronized(lock) {
+            scanTimeout?.let(handler::removeCallbacks)
+            scanTimeout = null
             val current = scanCallback ?: return
             if (expected != null && current !== expected) return
             scanCallback = null
@@ -208,7 +218,29 @@ internal class BluetoothClient(
         runCatching { adapter?.bluetoothLeScanner?.stopScan(callback) }
     }
 
+    private fun armSetupTimeout(id: Long) {
+        val timeout = Runnable {
+            if (isCurrent(id) && !connected) {
+                fail("Bluetooth setup timed out", null)
+            }
+        }
+        synchronized(lock) {
+            setupTimeout?.let(handler::removeCallbacks)
+            if (!running || generation != id) return
+            setupTimeout = timeout
+        }
+        handler.postDelayed(timeout, CONNECT_TIMEOUT_MS)
+    }
+
+    private fun clearSetupTimeout() {
+        synchronized(lock) {
+            setupTimeout?.let(handler::removeCallbacks)
+            setupTimeout = null
+        }
+    }
+
     private fun connectGatt(id: Long, device: BluetoothDevice) {
+        armSetupTimeout(id)
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                 if (this@BluetoothClient.gatt !== g) return
@@ -306,6 +338,7 @@ internal class BluetoothClient(
             credential, clientNonce + serverNonce, BluetoothCrypto.HKDF_INFO, 64
         )
         if (!isCurrent(id)) return
+        clearSetupTimeout()
         codec = BluetoothRecordCodec(
             material.copyOfRange(0, 32), material.copyOfRange(32, 64),
             BluetoothCrypto.CLIENT_DIRECTION, BluetoothCrypto.SERVER_DIRECTION
@@ -376,6 +409,7 @@ internal class BluetoothClient(
             generation++
         }
         connected = false
+        clearSetupTimeout()
         // The callback used to be local to scan(), so a race won by LAN left Bluetooth
         // scanning until its timeout. Retaining it makes stop() stop radio work immediately.
         stopScan()
@@ -399,6 +433,7 @@ internal class BluetoothClient(
         val SERVICE_UUID: UUID = UUID.fromString("7a6e4e4f-5641-4c41-4e2d-42544c453031")
         val METADATA_UUID: UUID = UUID.fromString("7a6e4e4f-5641-4c41-4e2d-4d4554413031")
         const val HANDSHAKE_TIMEOUT_MS = 10_000L
+        const val CONNECT_TIMEOUT_MS = 10_000L
         const val DISCOVERY_TIMEOUT_MS = 10_000L
         const val KEEPALIVE_INTERVAL_MS = 20_000L
         const val KEEPALIVE_TIMEOUT_MS = 60_000L

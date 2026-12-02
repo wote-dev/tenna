@@ -76,14 +76,46 @@ final class BluetoothPeripheral: NSObject, CBPeripheralManagerDelegate {
         }
     }
 
+    func ensureAdvertising() {
+        queue.async { [weak self] in
+            guard let self, let manager = self.manager, manager.state == .poweredOn else { return }
+            if self.psm == nil {
+                manager.publishL2CAPChannel(withEncryption: false)
+            } else if !manager.isAdvertising {
+                manager.startAdvertising([
+                    CBAdvertisementDataServiceUUIDsKey: [Self.serviceUUID],
+                    CBAdvertisementDataLocalNameKey: "Tennanova"
+                ])
+            }
+        }
+    }
+
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         switch peripheral.state {
         case .poweredOn:
             if psm == nil { peripheral.publishL2CAPChannel(withEncryption: false) }
-        case .unauthorized: emit(.unauthorized)
-        case .poweredOff: emit(.poweredOff)
-        case .unsupported: emit(.unavailable)
-        case .resetting, .unknown: emit(.starting)
+            else if !peripheral.isAdvertising {
+                peripheral.startAdvertising([
+                    CBAdvertisementDataServiceUUIDsKey: [Self.serviceUUID],
+                    CBAdvertisementDataLocalNameKey: "Tennanova"
+                ])
+            }
+        case .unauthorized:
+            psm = nil
+            metadata = Data()
+            emit(.unauthorized)
+        case .poweredOff:
+            // macOS drops published L2CAP channels and GATT services when Bluetooth powers
+            // off or resets. Clearing `psm` ensures `.poweredOn` re-publishes and advertises.
+            psm = nil
+            metadata = Data()
+            emit(.poweredOff)
+        case .unsupported:
+            emit(.unavailable)
+        case .resetting, .unknown:
+            psm = nil
+            metadata = Data()
+            emit(.starting)
         @unknown default: emit(.unavailable)
         }
     }

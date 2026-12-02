@@ -20,6 +20,13 @@ struct PeerClipboardState {
 
     private var fingerprint: String?
 
+    /// True when this content differs from what the phone is known to hold, without
+    /// mutating state. Use before attempting a send so a failed or offline send does not
+    /// suppress re-sending on reconnect.
+    func needsSend(_ candidate: String) -> Bool {
+        candidate != fingerprint
+    }
+
     /// True when this content is new to the phone; records it as sent.
     mutating func shouldSend(_ candidate: String) -> Bool {
         guard candidate != fingerprint else { return false }
@@ -41,7 +48,10 @@ struct PeerClipboardState {
 /// Mirrors text and one image at a time between NSPasteboard and the phone.
 final class PasteboardBridge {
 
-    var onLocalCopy: ((_ payload: ClipboardPayload, _ seq: Int) -> Void)?
+    /// Returns true when the payload was accepted by an active session. When false (for
+    /// example while disconnected), the clipboard state is left unrecorded so the same
+    /// content is pushed as soon as the phone reconnects.
+    var onLocalCopy: ((_ payload: ClipboardPayload, _ seq: Int) -> Bool)?
     var onTransferStatus: ((String) -> Void)?
 
     private let pasteboard: NSPasteboard
@@ -61,9 +71,11 @@ final class PasteboardBridge {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.timer?.invalidate()
-            self.timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) {
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) {
                 [weak self] _ in self?.poll()
             }
+            timer.tolerance = 0.05
+            self.timer = timer
             Log.info("clipboard watcher started")
         }
     }
@@ -117,20 +129,28 @@ final class PasteboardBridge {
     /// a poll tick made that a routine race rather than an edge case.
     private func emitCurrentPasteboard() {
         if peerSupportsImages, let image = imagePayload() {
-            guard peer.shouldSend("image:\(image.sha256)") else { return }
-            seq += 1
+            let fingerprint = "image:\(image.sha256)"
+            guard peer.needsSend(fingerprint) else { return }
+            let nextSeq = seq + 1
+            guard onLocalCopy?(.image(data: image.data, mime: image.mime,
+                                      sha256: image.sha256, name: image.name), nextSeq) == true else {
+                return
+            }
+            seq = nextSeq
+            peer.note(fingerprint)
             Log.info("image copied on Mac (\(image.data.count) bytes) -> phone")
             onTransferStatus?("Sending image to phone…")
-            onLocalCopy?(.image(data: image.data, mime: image.mime,
-                                sha256: image.sha256, name: image.name), seq)
             return
         }
 
         guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
-        guard peer.shouldSend("text:\(text)") else { return }
-        seq += 1
+        let fingerprint = "text:\(text)"
+        guard peer.needsSend(fingerprint) else { return }
+        let nextSeq = seq + 1
+        guard onLocalCopy?(.text(text), nextSeq) == true else { return }
+        seq = nextSeq
+        peer.note(fingerprint)
         Log.info("clipboard copied on Mac (\(text.count) chars) -> phone")
-        onLocalCopy?(.text(text), seq)
     }
 
     func applyRemote(text: String, seq remoteSeq: Int) {

@@ -25,28 +25,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * A CSS `box-shadow`, which `Modifier.shadow` cannot express.
- *
- * `Modifier.shadow`'s ambientColor/spotColor are *tints*, multiplied by the framework's
- * own hard-wired ambient (~0.039) and spot (~0.19) alphas, so a translucent input all but
- * vanishes; reaching a 48px-blur look needs ~14dp elevation, by which point the shadow is
- * far too dark and too tight. `Paint.setShadowLayer` takes an explicit Gaussian radius,
- * offset and ARGB, which is exactly the CSS model.
- */
 @Immutable
 data class SoftShadow(
     val color: Color,
     val offsetY: Dp,
     val blurRadius: Dp,
-    /** CSS `spread`, negated: how far in from the node's bounds the shadow rect sits. */
     val inset: Dp
 )
 
-/**
- * The glass vocabulary: surface, hairline and shadow tokens, held as plain colours rather
- * than an array so the class keeps value equality.
- */
 @Immutable
 data class GlassTokens(
     val backdropTop: Color,
@@ -60,56 +46,62 @@ data class GlassTokens(
     val hairlineStrong: Color,
     val specular: Color,
     val accent: Color,
-    val shadowSoft: SoftShadow,
-    val shadowLift: SoftShadow
+    val connected: Color,
+    val shadowSoft: SoftShadow?,
+    val shadowLift: SoftShadow?
 )
 
-internal val TennaGlass = GlassTokens(
-    backdropTop = Color(0xFFE0EAFC),
-    backdropMid = Color(0xFFCFDEF3),
-    backdropBottom = Color(0xFFE2D4F0),
-    ribbon = Color(0x59FFFFFF),
-    panel = Color(0x99FFFFFF),
-    panelFlat = Color(0x80FFFFFF),
-    panelSunk = Color(0x4DFFFFFF),
-    hairline = Color(0x99FFFFFF),
-    hairlineStrong = Color(0xCCFFFFFF),
-    specular = Color(0x40FFFFFF),
-    accent = Color(0xFF0EA5E9),
-    // web --shadow-soft: 0 24px 48px -28px rgba(14,165,233,0.25).
-    // CSS blur B is sigma = B/2; Skia's sigma = 0.57735r + 0.5, so r ~= 0.866B.
-    shadowSoft = SoftShadow(Color(0x400EA5E9), offsetY = 24.dp, blurRadius = 40.dp, inset = 28.dp),
-    // web --shadow-lift: 0 16px 32px -18px rgba(30,41,59,0.10).
-    shadowLift = SoftShadow(Color(0x1A1E293B), offsetY = 16.dp, blurRadius = 28.dp, inset = 18.dp)
+internal val TennaGlassLight = GlassTokens(
+    backdropTop = Color(0xFFF3F6FB),
+    backdropMid = Color(0xFFF6F8FC),
+    backdropBottom = Color(0xFFEEF2F9),
+    ribbon = Color(0x280EA5E9),
+    panel = Color(0xFFFFFFFF),
+    panelFlat = Color(0xF5FFFFFF),
+    panelSunk = Color(0xFFF1F5F9),
+    hairline = Color(0x140F172A),
+    hairlineStrong = Color(0x1F0F172A),
+    specular = Color(0x00FFFFFF),
+    accent = Color(0xFF0273B0),
+    connected = Color(0xFF16A34A),
+    shadowSoft = SoftShadow(Color(0x120F172A), offsetY = 10.dp, blurRadius = 24.dp, inset = 10.dp),
+    shadowLift = SoftShadow(Color(0x0B0F172A), offsetY = 4.dp, blurRadius = 14.dp, inset = 6.dp)
 )
 
-/** Static: these never change within the theme, so read-tracking would be pure overhead. */
+internal val TennaGlassDark = GlassTokens(
+    backdropTop = Color(0xFF0A0E16),
+    backdropMid = Color(0xFF0D121D),
+    backdropBottom = Color(0xFF0A0E16),
+    ribbon = Color(0x1838BDF8),
+    panel = Color(0xFF141B29),
+    panelFlat = Color(0xFF121825),
+    panelSunk = Color(0xFF1B2436),
+    hairline = Color(0x14FFFFFF),
+    hairlineStrong = Color(0x22FFFFFF),
+    specular = Color(0x0AFFFFFF),
+    accent = Color(0xFF38BDF8),
+    connected = Color(0xFF4ADE80),
+    shadowSoft = null,
+    shadowLift = null
+)
+
 val LocalGlass = staticCompositionLocalOf<GlassTokens> {
     error("GlassTokens not provided — wrap the content in TennaTheme")
 }
 
-/**
- * The page backdrop: the icon's gradient, plus the light ribbon blooming from the
- * top-left, which is the direction the panel shadows already imply.
- *
- * Drawn behind the Scaffold rather than as its container colour so it spans the system
- * bars and stays put while the content scrolls, matching the site's fixed attachment.
- */
 @Composable
 fun Modifier.tennaBackdrop(): Modifier {
     val g = LocalGlass.current
     return this.drawWithCache {
-        val base = Brush.linearGradient(
+        val base = Brush.verticalGradient(
             0f to g.backdropTop,
-            0.5f to g.backdropMid,
-            1f to g.backdropBottom,
-            start = Offset.Zero,
-            end = Offset(size.width, size.height)
+            0.55f to g.backdropMid,
+            1f to g.backdropBottom
         )
         val ribbon = Brush.radialGradient(
             colors = listOf(g.ribbon, Color.Transparent),
-            center = Offset(size.width * 0.16f, size.height * 0.04f),
-            radius = size.maxDimension * 0.62f
+            center = Offset(size.width * 0.5f, 0f),
+            radius = size.maxDimension * 0.55f
         )
         onDrawBehind {
             drawRect(base)
@@ -118,12 +110,6 @@ fun Modifier.tennaBackdrop(): Modifier {
     }
 }
 
-/**
- * Draws [shadow] outside the node's bounds, so it must come before `clip` in the chain.
- *
- * `drawWithCache` rather than `drawBehind` is not a micro-optimisation: the naive version
- * rebuilds the Paint's BlurMaskFilter every frame, which is plainly visible on a fling.
- */
 fun Modifier.softShadow(shadow: SoftShadow, cornerRadius: Dp): Modifier =
     this.drawWithCache {
         val paint = Paint().apply {
@@ -138,8 +124,6 @@ fun Modifier.softShadow(shadow: SoftShadow, cornerRadius: Dp): Modifier =
             }
         }
         val radius = cornerRadius.toPx()
-        // Clamped, or a short row turns a -28dp spread into a negative-height rect and
-        // Skia silently draws nothing at all.
         val insetX = shadow.inset.toPx().coerceIn(0f, size.width / 2f - 1f)
         val insetY = shadow.inset.toPx().coerceIn(0f, size.height / 2f - 1f)
         onDrawBehind {
@@ -157,30 +141,14 @@ fun Modifier.softShadow(shadow: SoftShadow, cornerRadius: Dp): Modifier =
         }
     }
 
-/** How much the panel floats: a full card, a list row, or an inset well. */
 enum class GlassTone { Raised, Flat, Sunk }
 
-/**
- * One pane of frosted glass.
- *
- * There is no backdrop blur here and that is deliberate. Compose's `Modifier.blur` blurs a
- * node's *own* content, not what is behind it, so real glassmorphism would need a library
- * capturing the backdrop into a layer every frame. It would buy nothing: a Gaussian blur
- * is a symmetric convolution and a linear ramp is invariant under one, so blurring this
- * backdrop — a three-stop gradient and one very low-frequency bloom — reproduces it
- * exactly. The frost comes from the translucent fill, the lit hairline edge and the soft
- * shadow acting together; drop any one and it reads as a flat white box.
- *
- * [cornerRadius] is passed alongside [shape] because `softShadow` needs a scalar radius in
- * pixels, and resolving that out of an arbitrary `CornerBasedShape` needs a Density and a
- * Size that are not available here.
- */
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
     tone: GlassTone = GlassTone.Raised,
     shape: CornerBasedShape = MaterialTheme.shapes.large,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 22.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     onClick: (() -> Unit)? = null,
@@ -201,12 +169,10 @@ fun GlassSurface(
     var m = modifier
     if (shadow != null) m = m.softShadow(shadow, cornerRadius)
     m = m.clip(shape).background(fill)
-    if (tone == GlassTone.Raised) {
-        m = m.background(Brush.verticalGradient(0f to g.specular, 0.45f to Color.Transparent))
+    if (tone == GlassTone.Raised && g.specular.alpha > 0f) {
+        m = m.background(Brush.verticalGradient(0f to g.specular, 0.35f to Color.Transparent))
     }
-    // After clip, so the ripple follows the rounded corners rather than squaring them off.
     if (onClick != null) m = m.clickable(onClick = onClick)
-    // Last, so the lit edge stays crisp above the ripple.
     m = m.border(1.dp, g.hairline, shape)
 
     Column(

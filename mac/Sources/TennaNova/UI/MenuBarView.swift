@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The always-there entry point. Since the window landed this is a status summary and a
-/// way in, not the whole application — the pairing QR and the connection diagnostics it
-/// used to inline now have room to breathe in `DeviceView`.
+/// Compact, modern menu bar popover with live status, transport/battery pills,
+/// quick mirroring, and recent clipboard/message activity.
 struct MenuBarView: View {
     @Environment(AppState.self) private var state
     @Environment(\.openWindow) private var openWindow
@@ -11,8 +10,6 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: Tenna.Spacing.m) {
             header
 
-            // First, and above the connection detail: someone reaching for the menu bar
-            // while their phone is ringing wants one of two buttons and nothing else.
             if let call = state.calls.current {
                 liveCall(call)
                     .padding(Tenna.Spacing.m)
@@ -25,17 +22,161 @@ struct MenuBarView: View {
                     .groupedSurface(cornerRadius: Tenna.Radius.medium)
             }
 
-            Group {
-                if state.status.isConnected {
-                    connectedBody
-                } else {
-                    waitingBody
-                }
+            if state.status.isConnected {
+                connectedSection
+            } else {
+                waitingBody
+                    .padding(Tenna.Spacing.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .groupedSurface(cornerRadius: Tenna.Radius.medium)
             }
-            .padding(Tenna.Spacing.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .groupedSurface(cornerRadius: Tenna.Radius.medium)
 
+            actionButtons
+
+            Divider()
+
+            HStack(spacing: Tenna.Spacing.m) {
+                if state.isPaired {
+                    Button("Unpair") { state.unpair() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                }
+                SettingsLink()
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+        }
+        .padding(Tenna.Spacing.l)
+        .frame(width: 316)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        let dotColor: Color = state.status.isConnected
+            ? Tenna.connected
+            : state.serverActivity.isAttempting ? .orange : .secondary
+
+        return HStack(spacing: Tenna.Spacing.m) {
+            SurfaceIcon(
+                symbol: state.status.isConnected ? "iphone.radiowaves.left.and.right" : "iphone.slash",
+                tint: state.status.isConnected ? Tenna.connected : .secondary,
+                size: 36,
+                style: .chip
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(state.pairedDevice?.name ?? state.pairedDeviceName ?? "Tennanova")
+                        .font(.headline)
+                        .lineLimit(1)
+                    StatusDot(color: dotColor, size: 6)
+                }
+                Text(headerStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if state.history.totalUnread > 0 {
+                UnreadBadge(count: state.history.totalUnread)
+            }
+        }
+    }
+
+    private var headerStatus: String {
+        if state.status.isConnected {
+            switch state.connectionTransport {
+            case .bluetooth: return "Connected · Bluetooth"
+            case .usb:       return "Connected · USB"
+            default:         return "Connected · Wi-Fi"
+            }
+        }
+        if let attempt = state.serverActivity.label { return attempt }
+        return state.isPaired ? "Waiting for phone" : "Not paired yet"
+    }
+
+    // MARK: Connected
+
+    @ViewBuilder
+    private var connectedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                StatusPill(
+                    label: transportName,
+                    symbol: transportSymbol,
+                    tint: Tenna.connected
+                )
+                if let battery = state.battery {
+                    StatusPill(
+                        label: "\(battery)%\(state.charging ? " · Charging" : "")",
+                        symbol: state.charging ? "battery.100.bolt" : Tenna.batteryIcon(battery),
+                        tint: battery < 15 ? .red : .secondary
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+
+            if let transfer = state.lastTransferStatus {
+                StatusRow(transfer, symbol: "doc.on.clipboard", tint: Tenna.accent)
+            }
+            if let latest = state.history.threads.first, let message = latest.latest {
+                StatusRow("\(latest.title): \(message.body)", symbol: "bubble.left")
+            }
+        }
+        .padding(Tenna.Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupedSurface(cornerRadius: Tenna.Radius.medium)
+    }
+
+    private var transportName: String {
+        switch state.connectionTransport {
+        case .bluetooth: return "Bluetooth"
+        case .usb:       return "USB"
+        default:         return "Wi-Fi"
+        }
+    }
+
+    private var transportSymbol: String {
+        switch state.connectionTransport {
+        case .bluetooth: return "wave.3.right"
+        case .usb:       return "cable.connector"
+        default:         return "wifi"
+        }
+    }
+
+    // MARK: Actions
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        if state.status.isConnected && state.supportsMirroring {
+            HStack(spacing: Tenna.Spacing.s) {
+                Button {
+                    openWindow(id: AppScene.mainWindow)
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    Label("Open", systemImage: "macwindow")
+                        .frame(maxWidth: .infinity)
+                }
+                .keyboardShortcut(.defaultAction)
+                .controlSize(.large)
+                .buttonStyle(.glassProminent)
+
+                Button {
+                    state.beginMirroring()
+                } label: {
+                    Label("Mirror", systemImage: "play.rectangle")
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.glass)
+                .disabled(!state.mirror.canMirror)
+            }
+        } else {
             Button {
                 openWindow(id: AppScene.mainWindow)
                 NSApp.activate(ignoringOtherApps: true)
@@ -47,24 +188,11 @@ struct MenuBarView: View {
             .keyboardShortcut(.defaultAction)
             .controlSize(.large)
             .buttonStyle(.glassProminent)
-
-            HStack {
-                // Not gated on being connected: a stuck phone is exactly when unpairing
-                // is needed, and unpair() is what mints a fresh token and QR.
-                if state.isPaired {
-                    Button("Unpair") { state.unpair() }
-                }
-                SettingsLink()
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-            }
-            .font(.caption)
         }
-        .padding(Tenna.Spacing.l)
-        .frame(width: 310)
     }
 
-    /// The ringing or in-progress call, answerable without opening the window.
+    // MARK: Live Call & Media
+
     @ViewBuilder
     private func liveCall(_ call: MirroredCall) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -84,9 +212,9 @@ struct MenuBarView: View {
                     } label: {
                         Label("Answer", systemImage: "phone.fill")
                             .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.green)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(.green)
                 }
                 if call.canDecline {
                     Button(role: .destructive) {
@@ -105,20 +233,16 @@ struct MenuBarView: View {
                     }
                 }
             }
-            // Repeated here for the same reason it is repeated everywhere else: this is a
-            // surface someone can answer a call from without ever seeing the window.
             Caption("Audio stays on your phone.")
         }
     }
 
-    /// Compact enough to live beside connection status, but still the three controls
-    /// someone opens a menu-bar remote for. Calls remain above it because they are urgent.
     private func nowPlaying(_ media: MirroredMedia) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 MediaArtwork(artwork: state.icons[media.artworkHash],
                              appIcon: state.icons[media.appIconHash],
-                             size: 48)
+                             size: 46)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(media.displayTitle)
                         .fontWeight(.semibold)
@@ -141,72 +265,8 @@ struct MenuBarView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: Tenna.Spacing.m) {
-            SurfaceIcon(symbol: state.status.isConnected ? "iphone.badge.play" : "iphone.slash",
-                        tint: state.status.isConnected ? Tenna.accent : .secondary,
-                        size: 34, style: .chip)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tennanova").font(.headline)
-                Text(headerStatus)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if state.history.totalUnread > 0 {
-                UnreadBadge(count: state.history.totalUnread)
-            }
-        }
-    }
-
-    private var headerStatus: String {
-        if state.status.isConnected {
-            return state.connectionTransport == .bluetooth
-                ? "Connected over Bluetooth" : state.status.label
-        }
-        if let attempt = state.serverActivity.label { return attempt }
-        return state.isPaired
-            ? "Paired · listening for phone"
-            : "Listening · no phone attempt yet"
-    }
-
-    @ViewBuilder
-    private var connectedBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let device = state.pairedDevice {
-                StatusRow(device.name, symbol: "iphone", tint: .primary, font: .callout)
-            }
-            if let battery = state.battery {
-                StatusRow("\(battery)%\(state.charging ? " — charging" : "")",
-                          symbol: Tenna.batteryIcon(battery),
-                          tint: battery < 15 ? .red : .secondary)
-            }
-            if let latest = state.history.threads.first, let message = latest.latest {
-                StatusRow("\(latest.title): \(message.body)", symbol: "bubble.left")
-            }
-            if state.supportsMirroring {
-                Button {
-                    state.beginMirroring()
-                } label: {
-                    Label("Mirror Phone", systemImage: "play.rectangle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
-                .disabled(!state.mirror.canMirror)
-                .padding(.top, 6)
-            }
-        }
-    }
-
-    /// Paired but nothing has connected, or never paired at all. Either way the useful
-    /// thing to show is *where* this Mac can be reached — the usual cause is the two
-    /// devices being on networks that cannot see each other.
     private var waitingBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if state.isPaired {
-                StatusRow("Paired with \(state.pairedDeviceName ?? "your phone")",
-                          symbol: "iphone", tint: .primary, font: .callout)
-            }
             ConnectionAttemptRow()
             ReachabilityRows()
         }

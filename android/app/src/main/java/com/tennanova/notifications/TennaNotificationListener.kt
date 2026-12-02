@@ -3,7 +3,10 @@ package com.tennanova.notifications
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
@@ -101,6 +104,7 @@ class TennaNotificationListener : NotificationListenerService() {
     private var media: MediaSessionBridge? = null
     private var networkCallbackRegistered = false
     private var allNetworksCallbackRegistered = false
+    private var unlockReceiverRegistered = false
     /** Live all-network NSD results. Unlike persisted hosts these retain their exact route. */
     @Volatile
     private var discoveredEndpoints: List<DiscoveredEndpoint> = emptyList()
@@ -158,8 +162,23 @@ class TennaNotificationListener : NotificationListenerService() {
         override fun onLost(network: Network) = onNetworkChanged()
     }
 
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                onRetryConnection()
+            }
+        }
+    }
+
     private fun onNetworkChanged() {
         if (settings.isPaired) discovery.start()
+        socket?.retryNow()
+    }
+
+    /** Called on foreground resume or phone unlock to bypass Doze-frozen reconnect backoff. */
+    fun onRetryConnection() {
+        if (!settings.isPaired) return
+        discovery.start()
         socket?.retryNow()
     }
 
@@ -220,6 +239,14 @@ class TennaNotificationListener : NotificationListenerService() {
             )
             allNetworksCallbackRegistered = true
         }
+        runCatching {
+            registerReceiver(
+                unlockReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                Context.RECEIVER_NOT_EXPORTED
+            )
+            unlockReceiverRegistered = true
+        }
         Log.i(TAG, "notification listener created")
     }
 
@@ -255,6 +282,9 @@ class TennaNotificationListener : NotificationListenerService() {
         }
         if (allNetworksCallbackRegistered) runCatching {
             connectivity.unregisterNetworkCallback(allNetworksCallback)
+        }
+        if (unlockReceiverRegistered) runCatching {
+            unregisterReceiver(unlockReceiver)
         }
         RuntimeStatusStore.detach(this)
         MirrorSessionCoordinator.attachSender(null)

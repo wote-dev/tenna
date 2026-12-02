@@ -265,7 +265,7 @@ internal class SocketClient(
             val builder = OkHttpClient.Builder()
                 .sslSocketFactory(PinnedTrustManager.socketFactory(trustManager), trustManager)
                 .hostnameVerifier { _, _ -> true }
-                .pingInterval(20, TimeUnit.SECONDS)
+                .pingInterval(15, TimeUnit.SECONDS)
                 // Short on purpose: this list can be six addresses long and only one of
                 // them is real. A 10s timeout each meant a minute before backoff started.
                 .connectTimeout(connectTimeoutFor(endpoint), TimeUnit.MILLISECONDS)

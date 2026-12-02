@@ -1,14 +1,7 @@
 import SwiftUI
 
-/// Pairing, reachability, battery and capabilities, as a Mac settings pane rather than a
-/// grid of cards.
-///
-/// This used to be a `LazyVGrid` of five bordered, drop-shadowed cards on a painted
-/// gradient, with the primary action ("Mirror Phone") buried inside one of them and the
-/// battery printed twice. It is now a grouped `Form` — the shape System Settings and every
-/// first-party info pane uses — with the actions in the window's toolbar where a Mac user
-/// looks for them. Connection machinery stays in `AppState`; this view only gives that
-/// state hierarchy.
+/// Modern device dashboard: live hero card with connection status, transport & battery
+/// pills, quick screen mirroring, active features summary, and clean route diagnostics.
 struct DeviceView: View {
     @Environment(AppState.self) private var state
     @State private var showPairingAnyway = false
@@ -19,7 +12,7 @@ struct DeviceView: View {
             if showPairingAnyway || !state.isPaired {
                 pairing
             } else {
-                form
+                dashboard
             }
         }
         .confirmationDialog("Unpair \(state.pairedDeviceName ?? "your phone")?",
@@ -37,9 +30,6 @@ struct DeviceView: View {
 
     // MARK: Toolbar
 
-    /// The two actions that used to sit in a footer row and inside a card. `ToolbarSpacer`
-    /// splits them into two glass groups — primary action, then overflow — which is how
-    /// Tahoe separates "the thing you came here to do" from "everything else".
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
@@ -68,70 +58,161 @@ struct DeviceView: View {
         }
     }
 
-    // MARK: Connected / waiting
+    // MARK: Dashboard
 
-    private var form: some View {
-        Form {
-            if state.status.isConnected {
-                Section("Connection") {
-                    ReachabilityRows(style: .form)
-                    if let transfer = state.lastTransferStatus {
-                        StatusFormRow(name: "Last transfer", value: transfer)
-                    }
+    private var dashboard: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Tenna.Spacing.l) {
+                heroCard
+
+                if state.status.isConnected {
+                    featuresCard
                 }
 
-                Section("Phone") { phoneRows }
-
-                Section {
-                    CapabilityRow(state.supportsImageClipboard
-                                  ? "Clipboard, including images" : "Clipboard, text only",
-                                  symbol: "doc.on.clipboard", available: true)
-                    CapabilityRow("Notification replies", symbol: "bell.badge", available: true)
-                    CapabilityRow("Call controls", symbol: "phone", available: state.supportsCalls)
-                    CapabilityRow("File transfer", symbol: "folder",
-                                  available: state.supportsFileTransfer)
-                    CapabilityRow("Screen mirroring", symbol: "rectangle.on.rectangle",
-                                  available: state.supportsMirroring)
-                } header: {
-                    Text("Features")
-                } footer: {
-                    Caption(mirrorDescription)
-                }
-            } else {
-                Section("Connection") {
-                    ConnectionAttemptRow(style: .form)
-                    ReachabilityRows(style: .form)
-                }
-
-                Section {
-                    Caption("Your phone must be able to reach one of the routes above. Some "
-                            + "networks block device-to-device traffic; USB or the phone's "
-                            + "hotspot gets around that.")
-                    Button("Show Pairing Code") { showPairingAnyway = true }
-                } header: {
-                    Text("If it stays offline")
-                }
+                connectionCard
             }
+            .padding(Tenna.Spacing.xl)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
-        .formStyle(.grouped)
     }
 
-    @ViewBuilder
-    private var phoneRows: some View {
-        if let battery = state.battery {
-            StatusFormRow(name: "Battery",
-                          value: "\(battery)%\(state.charging ? " — charging" : "")",
-                          tint: battery < 15 ? .red : nil)
-        }
-        if let device = state.pairedDevice {
-            if let model = device.model, model != device.name {
-                StatusFormRow(name: "Model", value: model, tint: .primary)
+    private var heroCard: some View {
+        let dotColor: Color = state.status.isConnected
+            ? Tenna.connected
+            : state.serverActivity.isAttempting ? .orange : .secondary
+
+        return VStack(alignment: .leading, spacing: Tenna.Spacing.m) {
+            HStack(alignment: .center, spacing: Tenna.Spacing.m) {
+                SurfaceIcon(
+                    symbol: state.status.isConnected ? "iphone.radiowaves.left.and.right" : "iphone",
+                    tint: state.status.isConnected ? Tenna.connected : Tenna.accent,
+                    size: 48,
+                    style: .chip
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(deviceName ?? "Paired Phone")
+                            .font(.title2.weight(.semibold))
+                            .lineLimit(1)
+                        StatusDot(color: dotColor, size: 7)
+                    }
+                    Text(heroSubtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if state.status.isConnected && state.supportsMirroring {
+                    Button {
+                        state.beginMirroring()
+                    } label: {
+                        Label("Mirror Phone", systemImage: "play.rectangle.fill")
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .disabled(!state.mirror.canMirror)
+                    .help(mirrorDescription)
+                }
             }
-            if let sdk = device.androidSdk {
-                StatusFormRow(name: "Android",
-                              value: Self.androidVersion(sdk: sdk),
-                              detail: "API level \(sdk)",
-                              tint: .primary)
+
+            HStack(spacing: Tenna.Spacing.s) {
+                if state.status.isConnected {
+                    StatusPill(
+                        label: transportLabel,
+                        symbol: transportSymbol,
+                        tint: Tenna.connected
+                    )
+                    if let battery = state.battery {
+                        StatusPill(
+                            label: "\(battery)%\(state.charging ? " Charging" : "")",
+                            symbol: state.charging ? "battery.100.bolt" : Tenna.batteryIcon(battery),
+                            tint: battery < 15 ? .red : .secondary
+                        )
+                    }
+                } else {
+                    StatusPill(
+                        label: state.serverActivity.label ?? "Waiting for phone",
+                        symbol: state.serverActivity.isAttempting
+                            ? "arrow.triangle.2.circlepath"
+                            : "antenna.radiowaves.left.and.right",
+                        tint: state.serverActivity.isAttempting ? .orange : .secondary
+                    )
+                }
+
+                if let transfer = state.lastTransferStatus, state.status.isConnected {
+                    StatusPill(
+                        label: transfer,
+                        symbol: "doc.on.clipboard",
+                        tint: Tenna.accent
+                    )
+                }
+            }
+        }
+        .padding(Tenna.Spacing.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupedSurface()
+    }
+
+    private var featuresCard: some View {
+        TennaCard(title: "Active Features", symbol: "sparkles") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: Tenna.Spacing.s)],
+                      alignment: .leading,
+                      spacing: Tenna.Spacing.s) {
+                FeatureTile(
+                    title: state.supportsImageClipboard ? "Text & Image Clipboard" : "Text Clipboard",
+                    symbol: "doc.on.clipboard",
+                    available: true
+                )
+                FeatureTile(
+                    title: "Notification Replies",
+                    symbol: "bell.badge",
+                    available: true
+                )
+                FeatureTile(
+                    title: "Call Controls",
+                    symbol: "phone",
+                    available: state.supportsCalls
+                )
+                FeatureTile(
+                    title: "File Transfer",
+                    symbol: "folder",
+                    available: state.supportsFileTransfer
+                )
+                FeatureTile(
+                    title: "Screen Mirroring",
+                    symbol: "rectangle.on.rectangle",
+                    available: state.supportsMirroring && state.mirror.canMirror
+                )
+                FeatureTile(
+                    title: "Media Controls",
+                    symbol: "music.note",
+                    available: state.supportsMedia
+                )
+            }
+        }
+    }
+
+    private var connectionCard: some View {
+        TennaCard(title: "Connection Routes", symbol: "network") {
+            VStack(spacing: Tenna.Spacing.s) {
+                if !state.status.isConnected {
+                    ConnectionAttemptRow(style: .form)
+                    Divider()
+                }
+                ReachabilityRows(style: .form)
+            }
+            if !state.status.isConnected {
+                Divider().padding(.vertical, 2)
+                HStack(alignment: .center, spacing: Tenna.Spacing.m) {
+                    Caption("Make sure both devices are on the same Wi-Fi, near each other for Bluetooth, or connected by USB.")
+                    Spacer(minLength: 0)
+                    Button("Show Pairing Code") { showPairingAnyway = true }
+                        .buttonStyle(.glass)
+                }
             }
         }
     }
@@ -150,21 +231,21 @@ struct DeviceView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                PairingCode(size: 250)
-                    .frame(maxWidth: 300)
+                PairingCode(size: 240)
+                    .frame(maxWidth: 290)
 
                 VStack(alignment: .leading, spacing: Tenna.Spacing.s) {
                     PairingStep(number: 1, text: "Open Tennanova on Android.")
-                    PairingStep(number: 2, text: "Choose Scan pairing code.")
-                    PairingStep(number: 3, text: "Approve the one-time Android setup prompts.")
+                    PairingStep(number: 2, text: "Tap Scan pairing code.")
+                    PairingStep(number: 3, text: "Approve the one-time setup prompts.")
                 }
-                .frame(maxWidth: 420, alignment: .leading)
+                .frame(maxWidth: 380, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: Tenna.Spacing.s) {
                     ConnectionAttemptRow()
                     ReachabilityRows()
                 }
-                .frame(maxWidth: 420, alignment: .leading)
+                .frame(maxWidth: 380, alignment: .leading)
 
                 if state.isPaired {
                     Button("Back to Device") { showPairingAnyway = false }
@@ -172,7 +253,7 @@ struct DeviceView: View {
                 }
             }
             .padding(Tenna.Spacing.xl)
-            .frame(maxWidth: 520)
+            .frame(maxWidth: 500)
             .groupedSurface()
             .padding(Tenna.Spacing.xl)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -185,11 +266,38 @@ struct DeviceView: View {
         state.pairedDevice?.name ?? state.pairedDeviceName
     }
 
+    private var heroSubtitle: String {
+        if let device = state.pairedDevice {
+            var parts: [String] = []
+            if let model = device.model, model != device.name { parts.append(model) }
+            if let sdk = device.androidSdk { parts.append("Android \(Self.androidVersion(sdk: sdk))") }
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
+        }
+        return shortStatus
+    }
+
+    private var transportLabel: String {
+        switch state.connectionTransport {
+        case .bluetooth: return "Bluetooth"
+        case .usb:       return "USB"
+        default:         return "Wi-Fi"
+        }
+    }
+
+    private var transportSymbol: String {
+        switch state.connectionTransport {
+        case .bluetooth: return "wave.3.right"
+        case .usb:       return "cable.connector"
+        default:         return "wifi"
+        }
+    }
+
     private var shortStatus: String {
         switch state.status {
         case .connected:
             return state.connectionTransport == .bluetooth
-                ? "Connected over Bluetooth" : "Connected and ready"
+                ? "Connected over Bluetooth"
+                : state.connectionTransport == .usb ? "Connected by USB" : "Connected over Wi-Fi"
         case .starting:         return "Starting…"
         case .failed(let why):  return why
         case .waitingForPhone:
@@ -198,9 +306,6 @@ struct DeviceView: View {
         }
     }
 
-    /// The phone reports an API level, not a platform version, and "Android 36" is not a
-    /// thing that exists. Known levels get their real version; anything newer than this
-    /// table says so honestly rather than guessing.
     static func androidVersion(sdk: Int) -> String {
         switch sdk {
         case 33: return "13"
@@ -222,40 +327,31 @@ struct DeviceView: View {
     }
 }
 
-/// One thing this pairing supports, or does not.
-///
-/// There used to be a green `checkmark.circle.fill` in a trailing column against every
-/// available row. Five green ticks in a stack reads as a feature-comparison chart on a
-/// marketing page, not as the state of a device: the tick told you nothing the row's own
-/// presence did not. Absence is now the only thing marked.
-private struct CapabilityRow: View {
-    let text: String
+private struct FeatureTile: View {
+    let title: String
     let symbol: String
     let available: Bool
 
-    init(_ text: String, symbol: String, available: Bool) {
-        self.text = text
-        self.symbol = symbol
-        self.available = available
-    }
-
     var body: some View {
-        Label {
-            HStack(spacing: Tenna.Spacing.s) {
-                Text(text)
-                Spacer(minLength: 0)
-                if !available {
-                    Text("Unavailable")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        } icon: {
+        HStack(spacing: Tenna.Spacing.s) {
             Image(systemName: available ? symbol : "minus.circle")
-                .foregroundStyle(available ? AnyShapeStyle(Tenna.accent)
-                                           : AnyShapeStyle(.tertiary))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(available ? AnyShapeStyle(Tenna.accent) : AnyShapeStyle(.tertiary))
+                .frame(width: 24, height: 24)
+                .background(
+                    (available ? Tenna.accent : Color.secondary).opacity(0.11),
+                    in: .rect(cornerRadius: 7, style: .continuous)
+                )
+            Text(title)
+                .font(.callout)
+                .foregroundStyle(available ? .primary : .secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
         }
-        .foregroundStyle(available ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.background.tertiary.opacity(0.6),
+                    in: .rect(cornerRadius: Tenna.Radius.small, style: .continuous))
     }
 }
 

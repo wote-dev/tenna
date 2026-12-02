@@ -30,6 +30,12 @@ enum Tenna {
     /// carries white at 5.15:1.
     static let accentFill = Color(.sRGB, red: 0.008, green: 0.451, blue: 0.690, opacity: 1)
 
+    /// Live connected state — emerald in light mode, bright mint-green in dark mode.
+    static let connected = dynamic(
+        light: NSColor(srgbRed: 0.086, green: 0.639, blue: 0.290, alpha: 1),  // #16A34A
+        dark:  NSColor(srgbRed: 0.290, green: 0.871, blue: 0.502, alpha: 1)   // #4ADE80
+    )
+
     /// Picks between two values by appearance.
     static func dynamic(light: NSColor, dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -476,6 +482,45 @@ struct ConnectionAttemptRow: View {
                               ?? "Listening for a phone connection.",
                           tint: state.serverActivity.isAttempting ? .orange
                                 : state.serverActivity.label == nil ? nil : .red)
+        }
+    }
+}
+
+/// Compact tinted pill for transport, battery, or feature status.
+struct StatusPill: View {
+    let label: String
+    var symbol: String?
+    var tint: Color = Tenna.accent
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            Text(label)
+                .font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.13), in: .capsule)
+    }
+}
+
+/// Small live-status dot with a subtle halo.
+struct StatusDot: View {
+    let color: Color
+    var size: CGFloat = 8
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(color.opacity(0.22))
+                .frame(width: size * 2, height: size * 2)
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
         }
     }
 }

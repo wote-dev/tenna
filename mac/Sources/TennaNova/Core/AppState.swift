@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 import Observation
@@ -134,6 +135,8 @@ final class AppState {
     @ObservationIgnored private let iconCache: IconCache
     @ObservationIgnored private var iconRequests = IconRequestPolicy()
     @ObservationIgnored private let files: TransferEngine
+    @ObservationIgnored private var appNapActivity: NSObjectProtocol?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
 
     init(iconCache: IconCache = IconCache()) {
         self.iconCache = iconCache
@@ -179,13 +182,13 @@ final class AppState {
 
             let clip = PasteboardBridge()
             clip.onLocalCopy = { [weak self] payload, seq in
-                guard let self else { return }
+                guard let self else { return false }
                 switch payload {
                 case .text(let text):
-                    self.send(ClipUpdate(body: text, origin: "mac", seq: seq))
+                    return self.send(ClipUpdate(body: text, origin: "mac", seq: seq))
                 case .image(let data, let mime, let hash, let name):
-                    self.sendImage(data: data, mime: mime, sha256: hash,
-                                   name: name, seq: seq)
+                    return self.sendImage(data: data, mime: mime, sha256: hash,
+                                          name: name, seq: seq)
                 }
             }
             clip.onTransferStatus = { [weak self] message in
@@ -279,6 +282,24 @@ final class AppState {
             pairedDeviceName = store.paired?.name
             rebuildPairingPayload()
             startPathMonitor()
+            // Prevent macOS App Nap from throttling pasteboard polling and local socket
+            // handling when the window is closed or hidden behind other apps. Idle system
+            // sleep remains allowed.
+            appNapActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Keep local phone connection and clipboard sync responsive"
+            )
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                Log.info("Mac woke from sleep — checking listener, Bluetooth and addresses")
+                self.server?.ensureListening()
+                self.bluetoothPeripheral?.ensureAdvertising()
+                Task { @MainActor in self.republishAddresses() }
+            }
             status = .waitingForPhone
             presenter.requestAuthorization()
             clip.start()
@@ -320,6 +341,14 @@ final class AppState {
         // Called from `applicationWillTerminate`, i.e. the main thread, and there is no
         // "in two seconds" left to debounce into.
         MainActor.assumeIsolated { history.flush() }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        if let appNapActivity {
+            ProcessInfo.processInfo.endActivity(appNapActivity)
+            self.appNapActivity = nil
+        }
         pathMonitor.cancel()
         usbBridge.stop()
         bluetoothPeripheral?.stop()
@@ -1020,16 +1049,18 @@ final class AppState {
         return true
     }
 
+    @discardableResult
     private func sendImage(data: Data, mime: String, sha256: String,
-                           name: String?, seq: Int) {
+                           name: String?, seq: Int) -> Bool {
         guard peerCapabilities.contains(Proto.imageClipboardCapability),
               data.count <= Proto.maxImageBytes,
               let session = server?.session,
-              authenticatedSessionID == session.id else { return }
+              authenticatedSessionID == session.id else { return false }
         let header = ClipImage(origin: "mac", seq: seq, mime: mime,
                                bytes: data.count, sha256: sha256, name: name)
         session.sendBinary(header: header, data: data)
         Task { @MainActor in self.lastTransferStatus = "Image sent to phone" }
+        return true
     }
 
     /// The set of addresses this Mac answers on changes whenever it joins or leaves a

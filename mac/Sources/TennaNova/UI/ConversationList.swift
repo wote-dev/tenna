@@ -254,15 +254,26 @@ struct ConversationList: View {
     }
 
     private var deviceRow: some View {
-        Label {
-            HStack(spacing: Tenna.Spacing.s) {
+        let dotColor: Color = state.status.isConnected
+            ? Tenna.connected
+            : state.serverActivity.isAttempting ? .orange : .secondary
+        return Label {
+            HStack(spacing: 6) {
                 Text(state.pairedDeviceName ?? "Phone")
                     .lineLimit(1)
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
                 Spacer(minLength: 0)
                 if let battery = state.battery {
-                    Image(systemName: Tenna.batteryIcon(battery))
-                        .foregroundStyle(battery < 15 ? .red : .secondary)
-                        .help("\(battery)%\(state.charging ? " — charging" : "")")
+                    HStack(spacing: 3) {
+                        Text("\(battery)%")
+                            .font(.caption2)
+                            .monospacedDigit()
+                        Image(systemName: Tenna.batteryIcon(battery))
+                    }
+                    .foregroundStyle(battery < 15 ? .red : .secondary)
+                    .help("\(battery)%\(state.charging ? " — charging" : "")")
                 }
             }
         } icon: {

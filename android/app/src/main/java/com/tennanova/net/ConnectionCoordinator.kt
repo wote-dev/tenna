@@ -69,7 +69,10 @@ internal class ConnectionCoordinator(
     }
 
     override fun retryNow() {
-        if (synchronized(lock) { !running || active != null || fatal }) return
+        synchronized(lock) {
+            if (!running || active != null || fatal) return
+            backoffMs = 1_000L
+        }
         beginRound()
     }
 

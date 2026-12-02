@@ -35,6 +35,8 @@ final class Server {
     private let queue = DispatchQueue(label: "com.tennanova.server")
     private var listener: NWListener?
     private let identity: TLSIdentity.Loaded
+    private var stopped = false
+    private var restartScheduled = false
 
     /// The authenticated connection. New TCP/TLS peers remain candidates until AppState
     /// validates their hello, so a port probe or a second Mac cannot knock this one off.
@@ -60,13 +62,35 @@ final class Server {
     }
 
     func start(port desired: UInt16 = Proto.defaultPort) throws {
+        stopped = false
+        restartScheduled = false
+        self.port = desired
+        try startListener(port: desired)
+    }
+
+    /// Restarts the listener if it failed or was torn down (for example after macOS sleep/wake).
+    func ensureListening() {
+        queue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            if let listener = self.listener {
+                switch listener.state {
+                case .ready, .setup, .waiting:
+                    return
+                default:
+                    break
+                }
+            }
+            self.restartListener()
+        }
+    }
+
+    private func startListener(port desired: UInt16) throws {
         let params = Self.makeParameters(identity: identity.secIdentity)
         guard let nwPort = NWEndpoint.Port(rawValue: desired) else {
             throw TLSError.message("invalid port \(desired)")
         }
 
         let listener = try NWListener(using: params, on: nwPort)
-        self.port = desired
 
         // Advertise on the LAN so the phone can find us without a hardcoded IP.
         let txt = NetService.data(fromTXTRecord: [
@@ -82,12 +106,15 @@ final class Server {
             self?.accept(WebSocketFramedConnection(conn))
         }
 
-        listener.stateUpdateHandler = { state in
+        listener.stateUpdateHandler = { [weak self] state in
+            guard let self, self.listener === listener else { return }
             switch state {
             case .ready:
+                self.restartScheduled = false
                 Log.info("listening on port \(desired), advertising \(Proto.bonjourType)")
             case .failed(let err):
-                Log.error("listener failed: \(err.localizedDescription)")
+                Log.error("listener failed: \(err.localizedDescription) — restarting")
+                self.scheduleListenerRestart()
             default:
                 break
             }
@@ -97,7 +124,32 @@ final class Server {
         self.listener = listener
     }
 
+    private func scheduleListenerRestart() {
+        guard !stopped, !restartScheduled else { return }
+        restartScheduled = true
+        listener?.cancel()
+        listener = nil
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.restartScheduled = false
+            self.restartListener()
+        }
+    }
+
+    private func restartListener() {
+        listener?.cancel()
+        listener = nil
+        do {
+            try startListener(port: port)
+        } catch {
+            Log.error("listener restart failed: \(error.localizedDescription)")
+            scheduleListenerRestart()
+        }
+    }
+
     func stop() {
+        stopped = true
+        restartScheduled = false
         peers.values.forEach { $0.close() }
         peers.removeAll()
         session = nil

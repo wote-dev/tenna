@@ -40,7 +40,7 @@ class TennaAccessibilityService : AccessibilityService() {
     private var overlay: View? = null
     private var captureScheduled = false
     private var lastCaptureAt = 0L
-    private var lastClipStamp = UNKNOWN_CLIP_STAMP
+    private var lastClipStamp = 0L
     private var lastClipStampCheckAt = 0L
     private var lastSeenFingerprint: String? = null
     private val mirrorInputs = ArrayDeque<QueuedMirrorInput>()
@@ -56,8 +56,9 @@ class TennaAccessibilityService : AccessibilityService() {
         active = WeakReference(this)
         MirrorSessionCoordinator.refreshControlAvailability()
         // Adopt whatever is already on the clipboard as the baseline, so connecting doesn't
-        // look like a fresh copy.
-        lastClipStamp = currentClipStamp() ?: UNKNOWN_CLIP_STAMP
+        // look like a fresh copy. Using 0 when empty/unavailable ensures the very first real
+        // copy moves the stamp instead of being swallowed as the baseline.
+        lastClipStamp = currentClipStamp() ?: 0L
         RuntimeStatusStore.updateClipboard(ClipboardAccessStatus.READY)
         Log.i(TAG, "accessibility clipboard service connected")
     }
@@ -126,8 +127,7 @@ class TennaAccessibilityService : AccessibilityService() {
         if (!force && now - lastClipStampCheckAt < CLIP_STAMP_POLL_MS) return false
         lastClipStampCheckAt = now
         val stamp = currentClipStamp() ?: return false
-        if (stamp == lastClipStamp || lastClipStamp == UNKNOWN_CLIP_STAMP) {
-            lastClipStamp = stamp
+        if (stamp == lastClipStamp) {
             return false
         }
         lastClipStamp = stamp
@@ -147,7 +147,15 @@ class TennaAccessibilityService : AccessibilityService() {
         }
         if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return
         val windowManager = getSystemService(WindowManager::class.java)
-        val view = View(this).apply {
+        val view = object : View(this) {
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                if (hasWindowFocus && this@TennaAccessibilityService.overlay === this) {
+                    handler.removeCallbacks(clipboardRead)
+                    handler.post(clipboardRead)
+                }
+            }
+        }.apply {
             alpha = 0f
             isFocusable = true
             isFocusableInTouchMode = true
@@ -178,7 +186,9 @@ class TennaAccessibilityService : AccessibilityService() {
             overlay = view
             windowManager.addView(view, params)
             view.requestFocus()
-            handler.postDelayed(clipboardRead, FOCUS_SETTLE_MS)
+            // Fallback in case onWindowFocusChanged never fires; guarantees the overlay
+            // is always removed promptly.
+            handler.postDelayed(clipboardRead, FOCUS_FALLBACK_MS)
         }.onFailure { error ->
             overlay = null
             RuntimeStatusStore.updateClipboard(
@@ -192,19 +202,25 @@ class TennaAccessibilityService : AccessibilityService() {
     private fun readClipboardAndRemoveOverlay() {
         try {
             if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return
-            lastCaptureAt = android.os.SystemClock.elapsedRealtime()
             val manager = getSystemService(ClipboardManager::class.java)
             val payload = ClipboardPayload.fromClip(this, manager.primaryClip)
+            currentClipStamp()?.let { lastClipStamp = it }
             RuntimeStatusStore.updateClipboard(ClipboardAccessStatus.READY)
             if (payload == null) {
                 Log.w(TAG, "focused clipboard read returned no supported content")
                 return
             }
-            if (payload.fingerprint == lastSeenFingerprint ||
-                payload.fingerprint == com.tennanova.notifications.ClipboardWriter.lastWrittenFingerprint) {
+            val latestShared = com.tennanova.notifications.ClipboardWriter.lastWrittenFingerprint
+            // If the Mac overwrote the clipboard with something else, re-copying our own
+            // previous clip must still go through rather than being suppressed by a stale
+            // local fingerprint.
+            val matchesLocal = payload.fingerprint == lastSeenFingerprint &&
+                (latestShared == null || latestShared == lastSeenFingerprint)
+            if (payload.fingerprint == latestShared || matchesLocal) {
                 lastSeenFingerprint = payload.fingerprint
                 return
             }
+            lastCaptureAt = android.os.SystemClock.elapsedRealtime()
             lastSeenFingerprint = payload.fingerprint
             RuntimeStatusStore.clipboardChanged(payload)
             Log.i(TAG, "captured ${if (payload is ClipboardPayload.Text) "text" else "image"} clipboard")
@@ -331,10 +347,9 @@ class TennaAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "TennaClipboard"
         private const val EVENT_SETTLE_MS = 80L
-        private const val FOCUS_SETTLE_MS = 32L
+        private const val FOCUS_FALLBACK_MS = 200L
         private const val CAPTURE_COOLDOWN_MS = 250L
         private const val CLIP_STAMP_POLL_MS = 250L
-        private const val UNKNOWN_CLIP_STAMP = -1L
         private const val TAP_DURATION_MS = 50L
         private const val MAX_MIRROR_INPUTS = 16
         private var active = WeakReference<TennaAccessibilityService>(null)
